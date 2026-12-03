@@ -42,9 +42,9 @@ from .planning import BeliefState
 from .ports import ConflictError, ModelNotConfigured, NotFoundError
 from .prompt_codec import (
     SOURCE_CATALOG_OVERHEAD,
+    make_synthesis_source_cost,
     synthesis_catalog_receipt,
     synthesis_request_context,
-    synthesis_source_cost,
 )
 from .providers import answer_call_budget, build_model
 from .reasoning import (
@@ -58,7 +58,7 @@ from .retrieval import Retriever, _cosine, estimate_tokens
 from .retrieval_projection import RetrievalProjection
 from .settings import Settings
 
-_EVAL_DATE_SUFFIX = re.compile(
+_QUERY_CLOCK_SUFFIX = re.compile(
     r"\n[^\S\n]*Question date:[^\S\n]*(\d{4})/(\d{1,2})/(\d{1,2})"
     r"(?:[^\S\n]*\([^\n)]*\)[^\S\n]*\d{1,2}:\d{2})?\s*\Z",
     re.IGNORECASE,
@@ -66,19 +66,13 @@ _EVAL_DATE_SUFFIX = re.compile(
 
 
 def _question_date(query: str):
-    """The moment the question is asked, when the benchmark supplies it.
+    """Optional trailing question-date anchor when callers embed one in text.
 
-    Retrieval and routing need the question without the metadata suffix, but an
-    elapsed-time question ("how many days ago") has no computable answer without
-    that anchor.  So the date is separated from the text instead of being
-    discarded with it.
-
-    Returned as an aware datetime at midday: a benchmark date names a whole day,
-    and anchoring at noon keeps every relative-window derivation (which needs an
-    aware anchor) away from midnight edge effects.  Callers that only need the
-    day read ``str(as_of)[:10]``.
+    Callers may pass an explicit ``as_of`` clock directly; when omitted, an
+    embedded trailing timestamp is extracted so elapsed-time calculations stay
+    anchored without leaking clock words into retrieval or entity matching.
     """
-    match = _EVAL_DATE_SUFFIX.search(query or "")
+    match = _QUERY_CLOCK_SUFFIX.search(query or "")
     if match is None:
         return None
     try:
@@ -89,14 +83,8 @@ def _question_date(query: str):
 
 
 def _reasoning_query(query: str) -> str:
-    """Remove benchmark metadata from the semantic question only.
-
-    LongMemEval appends a timestamp to each evaluation prompt.  Treating the
-    words ``Question``/``Tue`` and its year as entities/constraints can suppress
-    the actual evidence.  The original query remains available to the caller;
-    only planning, routing and answer contracts receive the clean question.
-    """
-    return _EVAL_DATE_SUFFIX.sub("", query).strip()
+    """Strip any trailing query-clock metadata line before semantic planning."""
+    return _QUERY_CLOCK_SUFFIX.sub("", query).strip()
 from .short_term import ShortTermMemory
 from .store import SQLiteStore
 
@@ -468,6 +456,9 @@ class MemoryRuntime:
         top_k: int | None = None,
         timeout: float = 30.0,
         progress=None,
+        *,
+        source_session_ids: tuple[str, ...] = (),
+        as_of: datetime | None = None,
     ):
         if timeout <= 0:
             raise ValueError("timeout must be positive")
@@ -482,6 +473,18 @@ class MemoryRuntime:
             )
             version = await asyncio.to_thread(self.store.generation_version, scope, session_id)
             session = await asyncio.to_thread(self.store.get_session, scope, session_id)
+            authorized_session_ids: tuple[str, ...] = ()
+            if source_session_ids:
+                def authorize_source_sessions():
+                    allowed = []
+                    for sid in sorted(set(source_session_ids) - {session_id}):
+                        source = self.store.get_session(scope, sid)
+                        if source.project_id != session.project_id:
+                            raise NotFoundError("Session not found")
+                        allowed.append(sid)
+                    return tuple(allowed)
+
+                authorized_session_ids = await asyncio.to_thread(authorize_source_sessions)
             short, long, turns = await asyncio.gather(
                 asyncio.to_thread(self.store.memories, scope, session_id, "short"),
                 asyncio.to_thread(self.store.memories, scope, None, "long"),
@@ -529,7 +532,7 @@ class MemoryRuntime:
                         )
             # Local baseline scans only this owner's data; large-corpus indexing is an adapter task.
             snapshot_time = utcnow()
-            reasoning_time = _question_date(query)
+            reasoning_time = as_of if as_of is not None else _question_date(query)
             query = _reasoning_query(query)
             try:
                 result = await self.retriever.search(
@@ -598,6 +601,7 @@ class MemoryRuntime:
         progress=None,
         source_session_ids: tuple[str, ...] = (),
         source_read_scope: str = "quotes",
+        as_of: datetime | None = None,
     ) -> AnswerResponse:
         # One production answer request, plus the provider's bounded schema
         # repair. The actual serialized request is checked at the HTTP adapter.
@@ -605,11 +609,11 @@ class MemoryRuntime:
             return await self._answer_impl(scope, session_id, query, top_k, timeout,
                                            accelerate=accelerate, prepare=prepare,
                                            progress=progress, allowance=allowance, source_session_ids=source_session_ids,
-                                           source_read_scope=source_read_scope)
+                                           source_read_scope=source_read_scope, as_of=as_of)
 
     async def _answer_impl(
         self, scope, session_id, query, top_k, timeout, *, accelerate, prepare, progress, allowance, source_session_ids,
-        source_read_scope,
+        source_read_scope, as_of=None,
     ) -> AnswerResponse:
         if source_read_scope not in {"quotes", "events"}:
             raise ValueError("source_read_scope must be quotes or events")
@@ -618,7 +622,7 @@ class MemoryRuntime:
         if timeout <= 0:
             raise ValueError("timeout must be positive")
         started = time.perf_counter()
-        as_of = _question_date(query)
+        as_of = as_of if as_of is not None else _question_date(query)
         search_query = query
         query = _reasoning_query(query)
         call_metrics_before = self.call_metrics.snapshot()
@@ -652,7 +656,9 @@ class MemoryRuntime:
             updates = await self.prepare_memory(scope, session_id, emit) if prepare else []
             await emit("planning", "正在理解问题，确定查询范围")
             version = await asyncio.to_thread(self.store.generation_version, scope, session_id)
-            retrieved = await self.search(scope, session_id, search_query, top_k, timeout, progress=emit)
+            retrieved = await self.search(
+                scope, session_id, search_query, top_k, timeout, progress=emit, as_of=as_of,
+            )
             allowance["active"] = True
             await emit(
                 "retrieval",
@@ -880,9 +886,22 @@ class MemoryRuntime:
                     "candidate_limit": self.settings.max_candidates,
                 }
                 if synthesis:
-                    _, _, _, needs_time = synthesis_request_context(query, retrieved.plan, as_of)
-                    ground_options["source_cost"] = lambda hit, source_id: synthesis_source_cost(
-                        hit, source_id, needs_time=needs_time)
+                    _, request_contract, _, needs_time = synthesis_request_context(query, retrieved.plan, as_of)
+                    high_recall = (
+                        reasoning_route.recall_policy == "recall_first"
+                        or collection_query is not None
+                        or (
+                            request_contract is not None
+                            and any(o.operator in {"set", "count", "sum"} or len(o.operand_spans) >= 2
+                                    for o in request_contract.outputs)
+                        )
+                    )
+                    if self.settings.complex_prompt_token_limit <= 22000:
+                        ground_options["budget"] = min(
+                            ground_options["budget"],
+                            11500 if high_recall else 8000,
+                        )
+                    ground_options["source_cost"] = make_synthesis_source_cost(needs_time=needs_time)
                     ground_options["budget"] -= SOURCE_CATALOG_OVERHEAD
                 grounded = await asyncio.to_thread(
                     ground_evidence, query, retrieved.plan, grounding_hits, **ground_options
@@ -1067,8 +1086,22 @@ class MemoryRuntime:
                         query, retrieved.plan, retrieved.results,
                         as_of=as_of,
                     )
-                except Exception:
+                except Exception as error:
                     self.call_metrics.record_error()
+                    # Keep failure evidence on this request's exception, not on
+                    # shared runtime state. Evaluation must not confuse a failed
+                    # synthesis with an empty retrieval or a semantic abstention.
+                    error.answer_diagnostics = {
+                        "retrieved_sources": [hit.model_dump(mode="json") for hit in retrieved.results],
+                        "retrieval_count": len(retrieved.results),
+                        "plan": retrieved.plan.model_dump(mode="json"),
+                        "grounding": grounding.model_dump(mode="json"),
+                        "reasoning": dict(reasoning_trace),
+                        "runtime_model_calls": self.call_metrics.delta(call_metrics_before),
+                        "retrieval_ms": retrieval_ms,
+                        "generation_ms": (time.perf_counter() - generation_started) * 1000,
+                        "latency_ms": (time.perf_counter() - started) * 1000,
+                    }
                     raise
                 generated = render_table(answer_table, retrieved.results,
                                          kind=answer_type(query), question=query)

@@ -44,8 +44,8 @@ class Settings:
     window_token_limit: int = field(default_factory=lambda: _positive_int("MEMORY_WINDOW_TOKEN_LIMIT", 6000))
     # Admission limit for a single turn, decoupled from the short-term window:
     # how much text we accept per turn is an input-validation question, while
-    # window_token_limit governs how much context the window keeps. LongMemEval-S
-    # contains utterances far above the old window-derived ceiling (~4.2k), and
+    # window_token_limit governs how much context the window keeps. Long dialogues
+    # can contain utterances well above the old window-derived ceiling (~4.2k), and
     # rejecting them would fail the whole question rather than degrade one turn.
     max_turn_chars: int = field(default_factory=lambda: _positive_int("MEMORY_MAX_TURN_CHARS", 6000))
     # Ablation switch for the short->long promotion pipeline (see LongTermMemory).
@@ -72,7 +72,7 @@ class Settings:
     # Default 32 = the behaviour of the frozen baseline run; A/B on the E4
     # targeted cohort decides whether a smaller cap earns its keep end-to-end.
     indexed_sweep_limit: int = field(
-        default_factory=lambda: _non_negative_int("MEMORY_INDEXED_SWEEP_LIMIT", 32)
+        default_factory=lambda: _non_negative_int("MEMORY_INDEXED_SWEEP_LIMIT", 6)
     )
     answer_normalize_enabled: bool = field(
         default_factory=lambda: os.getenv("MEMORY_ANSWER_NORMALIZE", "true").lower() in {"1", "true", "yes"}

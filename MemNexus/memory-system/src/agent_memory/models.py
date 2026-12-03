@@ -276,9 +276,12 @@ class AnswerOutput(Contract):
     # event chronology or the ordinal of a whole list/session. Grounding
     # intersects these hints with literal ordinals in question_span.
     member_positions: list[Annotated[int, Field(ge=1)]] = Field(default_factory=list, max_length=20)
+    # Optional literal request fragments naming complementary events/operands.
+    # These locate evidence; they are neither guessed premises nor truth gates.
+    operand_spans: list[Annotated[str, Field(max_length=1000)]] = Field(default_factory=list, max_length=4)
     # Request-local, one-based catalog positions: retrieval suggestions, not
     # proof that the corresponding facts satisfy the requested relation.
-    relation_refs: list[Annotated[int, Field(ge=1)]] = Field(default_factory=list, max_length=60)
+    relation_refs: list[Annotated[int, Field(ge=1)]] = Field(default_factory=list, max_length=8)
     # Internal compilation of catalog addresses; omitted from planner/reader
     # wire schemas. These pairs aid recall/packing, never certify a fact.
     retrieval_relations: list[tuple[str, str]] = Field(default_factory=list, max_length=60)
@@ -406,8 +409,13 @@ def normalize_request_contract(
                         relations.append(pair)
         if output.required_inputs:
             notes.append(f"request_contract:legacy_premises_omitted:{output.output_id}")
+        operands = list(dict.fromkeys(value.strip() for value in output.operand_spans
+                                     if value.strip() and value.strip() in question))
+        if operands != output.operand_spans:
+            notes.append(f"request_contract:unanchored_operands_omitted:{output.output_id}")
         outputs.append(output.model_copy(deep=True, update={
             "question_span": span, "relation_refs": refs, "retrieval_relations": relations, "required_inputs": [],
+            "operand_spans": operands,
         }))
     if not outputs:
         # Preserve the old retrieval plan when the interpretation is unusable;

@@ -1,3 +1,3 @@
-"""Independent memory service. No SimpleMem or host SDK imports in the core."""
+"""Independent memory service. No external baseline or host SDK imports in the core."""
 
 __version__ = "0.3.3"

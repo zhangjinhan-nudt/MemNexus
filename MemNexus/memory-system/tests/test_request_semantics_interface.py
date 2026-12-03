@@ -206,6 +206,7 @@ def test_optional_semantic_and_time_bindings_preserve_legacy_none():
     assert not SupportedValue.model_fields["request_binding"].is_required()
     assert not BoundInput.model_fields["qualification"].is_required()
     assert not BoundInput.model_fields["time_ref"].is_required()
+    assert "amount_unit" not in BoundInput.model_fields
 
     question, quote = "Which color does Inez prefer?", "I prefer blue."
     raw = answer(question, "blue", quote)

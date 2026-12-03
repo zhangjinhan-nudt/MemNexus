@@ -65,6 +65,24 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
             self.projection.candidates("owner", {"英文"}, [updated], 10, 0), [self.projection.key(updated)]
         )
 
+    def test_lexical_revision_refresh_preserves_vectors_and_is_idempotent(self):
+        item = fact(content="in rings")
+        old = lambda text: set(text.split())
+        new = lambda text: set(text.split()) - {"in"}
+        new.lexical_revision = "test-v2"
+        self.projection.sync("owner", [item], old, 0)
+        digest = self.projection.digest(item.content)
+        self.projection._connection.execute(
+            "INSERT INTO projection_vectors VALUES (?,?,?,?)", ("owner", "test", digest, "[1,0]"))
+        self.projection._connection.commit()
+        self.assertTrue(self.projection.candidates("owner", {"in"}, [item], 10, 0))
+        self.assertEqual(self.projection.sync("owner", [item], new, 0)["changed"], 1)
+        self.assertFalse(self.projection.candidates("owner", {"in"}, [item], 10, 0))
+        self.assertTrue(self.projection.candidates("owner", {"rings"}, [item], 10, 0))
+        self.assertEqual(self.projection._connection.execute(
+            "SELECT COUNT(*) FROM projection_vectors").fetchone()[0], 1)
+        self.assertEqual(self.projection.sync("owner", [item], new, 0)["changed"], 0)
+
     def test_fts_scope_filter_and_quoted_query_operators(self):
         a, b = fact("same", "中文"), fact("same", "英文")
         self.projection.sync("a", [a], _terms, 0)

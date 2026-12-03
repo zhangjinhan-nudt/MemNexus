@@ -62,7 +62,7 @@ def test_cost_equals_real_provider_source_catalog(question, expected_time, count
     assert len(compact_json(catalog)) == len(json.dumps(catalog, ensure_ascii=False, separators=(",", ":")))
     for number, entry in enumerate(payload["sources"], 1):
         assert entry["source_id"] == number
-        assert entry["attributes"]["assertion"] == "stated"
+        assert "attributes" not in entry  # default active/stated/compressed_memory stripped losslessly
         assert "provenance" not in entry and "claim" not in entry
         assert ("claim_hint" in entry) is distinct_claim
         event = entry["source_events"][0]

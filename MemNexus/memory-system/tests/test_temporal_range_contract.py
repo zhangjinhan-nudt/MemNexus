@@ -64,10 +64,10 @@ def test_approximate_week_offsets_have_no_invented_tolerance(modifier):
 
 
 @pytest.mark.parametrize("phrase,precision,start,end", [
-    ("exactly one month ago", "month", "2024-02-01", "2024-03-01"),
-    ("exactly one year ago", "year", "2023-01-01", "2024-01-01"),
+    ("exactly one month ago", "month", "2024-02-29", "2024-03-04"),
+    ("exactly one year ago", "year", "2023-03-31", "2023-04-02"),
 ])
-def test_months_and_years_are_not_reinterpreted_as_fixed_elapsed_days(phrase, precision, start, end):
+def test_months_and_years_keep_shared_elapsed_unit_width_not_calendar_buckets(phrase, precision, start, end):
     anchor = datetime(2024, 3, 31, tzinfo=UTC)
     ref, = resolve_time_references(phrase, source_time=anchor)
     assert (ref.expression, ref.precision, ref.start, ref.end_exclusive) == (phrase, precision, start, end)

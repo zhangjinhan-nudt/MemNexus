@@ -25,6 +25,7 @@ class RetrievalProjection:
         self._finalizer = finalize(self, self._connection.close)
         self._connection.execute("PRAGMA journal_mode=WAL")
         self._connection.executescript("""
+            CREATE TABLE IF NOT EXISTS projection_lexical_revisions (namespace TEXT PRIMARY KEY, revision TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS projection_epochs (
                 namespace TEXT PRIMARY KEY, generation INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS projection_docs (
@@ -87,6 +88,14 @@ class RetrievalProjection:
                     "SELECT rowid, doc_key, digest FROM projection_docs WHERE namespace=?", (namespace,)
                 )
             }
+            revision = str(getattr(tokenize, "lexical_revision", "legacy"))
+            previous_revision = self._connection.execute(
+                "SELECT revision FROM projection_lexical_revisions WHERE namespace=?", (namespace,)
+            ).fetchone()
+            refresh = revision != (previous_revision[0] if previous_revision else "legacy")
+            self._connection.execute(
+                "INSERT OR REPLACE INTO projection_lexical_revisions VALUES (?,?)", (namespace, revision)
+            )
             changed = 0
             retained = set()
             for memory in memories:
@@ -94,7 +103,7 @@ class RetrievalProjection:
                 digest = self.digest(text)
                 retained.add(key)
                 previous = existing.get(key)
-                if previous and previous[1] == digest:
+                if previous and previous[1] == digest and not refresh:
                     continue
                 if previous:
                     rowid = previous[0]

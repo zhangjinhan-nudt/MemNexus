@@ -44,6 +44,57 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
         return result["turn"]
 
+    async def test_structural_failure_splits_once_and_refreshes_state(self):
+        from agent_memory.providers import ExtractionSchemaError
+        calls = []
+        class Model:
+            async def extract(inner, window):
+                calls.append(([t.sequence for t in window.new_turns], window.session.processed_sequence))
+                if len(calls) == 1:
+                    raise ExtractionSchemaError("invalid after repair")
+                return ExtractionResult(candidates=[], summary="recovered")
+        for index in range(5):
+            await self.append(str(index))
+        self.runtime.short_term.model = Model()
+        result = await self.runtime.extract(self.alice, self.session.session_id)
+        self.assertEqual(calls, [([1,2,3,4,5],0), ([1,2],0), ([3,4,5],2)])
+        self.assertEqual(result["processed_sequence"], 5)
+        self.assertEqual(result["recovery"]["ends"], [2,5])
+
+    async def test_split_failure_preserves_committed_prefix_and_pending_suffix(self):
+        from agent_memory.providers import ExtractionSchemaError
+        calls = []
+        class Model:
+            async def extract(inner, window):
+                calls.append([t.sequence for t in window.new_turns])
+                if len(calls) != 2:
+                    raise ExtractionSchemaError("invalid")
+                return ExtractionResult(candidates=[], summary="first half")
+        for index in range(5):
+            await self.append(str(index))
+        self.runtime.short_term.model = Model()
+        with self.assertRaises(ExtractionSchemaError):
+            await self.runtime.extract(self.alice, self.session.session_id)
+        window = await self.runtime.short_term.window(self.alice, self.session.session_id)
+        self.assertEqual(window.session.processed_sequence, 2)
+        self.assertEqual([t.sequence for t in window.new_turns], [3,4,5])
+        self.assertEqual(len(calls), 3)
+
+    async def test_nonstructural_failure_does_not_split(self):
+        from agent_memory.providers import ModelOutputError
+        calls = []
+        class Model:
+            async def extract(inner, window):
+                calls.append(window)
+                raise ModelOutputError("unsupported evidence")
+        for index in range(5):
+            await self.append(str(index))
+        self.runtime.short_term.model = Model()
+        with self.assertRaises(ModelOutputError):
+            await self.runtime.extract(self.alice, self.session.session_id)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((await self.runtime.short_term.window(self.alice, self.session.session_id)).session.processed_sequence, 0)
+
     async def test_recent_raw_message_is_searchable_before_extraction(self):
         await self.append()
         result = await self.runtime.search(self.alice, self.session.session_id, "这次评审材料使用什么语言")

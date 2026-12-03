@@ -71,8 +71,8 @@ def test_mixed_speech_acts(text, expected):
         ("next month", "2025-12-31T10:00:00+00:00", "2026-01-01", "2026-02-01", "month"),
         ("last Saturday", "2025-05-17T10:00:00+00:00", "2025-05-10", "2025-05-11", "day"),
         ("last weekend", "2025-05-21T10:00:00+00:00", "2025-05-17", "2025-05-19", "weekend"),
-        ("three years ago", "2025-05-21T10:00:00+00:00", "2022-01-01", "2023-01-01", "year"),
-        ("two months ago", "2025-01-21T10:00:00+00:00", "2024-11-01", "2024-12-01", "month"),
+        ("three years ago", "2025-05-21T10:00:00+00:00", "2022-05-19", "2022-05-23", "year"),
+        ("two months ago", "2025-01-21T10:00:00+00:00", "2024-11-20", "2024-11-27", "month"),
         ("2024-02-29", "2025-01-21T10:00:00+00:00", "2024-02-29", "2024-03-01", "day"),
     ],
 )
@@ -91,8 +91,8 @@ def test_vague_duration_and_missing_anchor_do_not_fabricate_dates():
     assert derive_times('An older letter said "tomorrow".', anchor) == []
     interval = derive_times("two weeks ago", datetime(2025, 5, 21, tzinfo=UTC))[0]
     assert (interval.start, interval.end_exclusive, interval.precision) == (
-        "2025-05-05",
-        "2025-05-12",
+        "2025-05-07",
+        "2025-05-08",
         "week",
     )
     assert derive_times("next year", datetime(9999, 1, 1, tzinfo=UTC)) == []

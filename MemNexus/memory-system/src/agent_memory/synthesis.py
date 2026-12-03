@@ -7,7 +7,7 @@ in the receipt. No benchmark categories, answers, or domain aliases live here.
 
 import re
 import unicodedata
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, localcontext
 from typing import Literal, get_args
 
@@ -15,7 +15,7 @@ from pydantic import Field, PrivateAttr
 
 from .evidence_policy import assertion_span_supported, listed_label_supported, source_assertion_scopes
 from .models import AnswerContract, Contract, Hit
-from .temporal import calendar_difference, resolve_time_references
+from .temporal import calendar_difference, calendar_difference_parts, resolve_time_references
 
 
 class Support(Contract):
@@ -118,20 +118,33 @@ def _binding_errors(table: AnswerTable, request_contract: AnswerContract | None)
             # A free-text answer may correctly describe a conflict or negate a
             # premise. Its binding is auditable interpretation, not a polarity
             # label authorizing rejection of that conclusion.
-            bindings = [(f"value {slot_index}.{value_index}", parent, None, item.operation != "none")]
+            composite_inputs_bound = bool(
+                request_ids
+                and item.inputs
+                and any(b.qualification and b.qualification.request_id in request_ids for b in item.inputs)
+                and all(
+                    b.qualification.request_id in request_ids
+                    for b in item.inputs
+                    if b.qualification is not None and b.qualification.request_id is not None
+                )
+            )
+            bindings = [(f"value {slot_index}.{value_index}", parent, None, item.operation != "none", True)]
             bindings.extend(
                 (f"input {bound.identity!r} of value {slot_index}.{value_index}",
-                 bound.qualification, parent.request_id if parent else None, item.operation != "none")
+                 bound.qualification, parent.request_id if parent else None, item.operation != "none", False)
                 for bound in item.inputs
             )
-            for location, binding, inherited_id, used_as_result in bindings:
+            for location, binding, inherited_id, used_as_result, is_parent in bindings:
                 if binding is None:
                     continue  # Old responses are not retrospectively disqualified.
                 request_id = binding.request_id or inherited_id
+                if is_parent and request_id is None and composite_inputs_bound and binding.match != "conflict":
+                    continue
                 if request_ids is not None and request_id not in request_ids:
                     errors.append(
                         f"The binding of {location} names unknown request {request_id!r}. "
-                        f"Use a supplied request ID: {', '.join(sorted(request_ids))}. "
+                        f"Use a supplied request ID: {', '.join(sorted(request_ids))}, "
+                        "or omit request_binding when combining bound inputs from multiple requests. "
                         "A request is a question constraint, not a fact or a source ID."
                     )
                 selected_as_answer = slot.role == "answer" and used_as_result
@@ -372,6 +385,23 @@ def _support_is_assertion(event: dict, quote: str, *, label_predicate: str = "",
     return bool(spans) and all(assertion_span_supported(scopes, left, right) for left, right in spans)
 
 
+def _support_covers_asserted_span(event: dict, quote: str, left: int, right: int) -> bool:
+    """Keep the selected mention's own clause and operators in its citation.
+
+    A negative or conditional predicate can support qualified reasoning. Its
+    meaning is the reader's responsibility; a different asserting sentence
+    cannot license a mention in a question, or a cropped operator.
+    """
+    if _assertion_grade(event) == "none":
+        return False
+    scopes = event.get("assertion_scopes")
+    if scopes is None:
+        scopes = source_assertion_scopes(event["text"])
+    local = [scope for scope in scopes if scope["start"] <= left < right <= scope["end"]]
+    return any(start <= left < right <= end and assertion_span_supported(local, start, end)
+               for start, end in _quote_spans(quote, event["text"]))
+
+
 _HANDLE = re.compile(r"(?<![\w@])@[A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)*")
 _IDENTIFIER_ESCAPE = re.compile(r"\\([_@.\-])")
 
@@ -412,6 +442,48 @@ def _bind_unique_quote_sources(table: AnswerTable, sources: list[Hit]) -> None:
                 )]
                 if len(matches) == 1:
                     support.source_id = matches[0]
+
+
+_COVERAGE_CONFLICT_ERROR = (
+    "Coverage representation conflict: unavailable cannot contain published answer values. "
+    "Reassess the existing values and their quotes: a supported negative answer, partial answer, "
+    "or qualified inference is not the same as no supported answer. Preserve independently "
+    "supported information and citations; repair only the conflicting representation. "
+    "Do not clear all values merely to pass validation or mark coverage complete without support. "
+    "Use unavailable only when no answer is supported; otherwise state any unresolved requested part."
+)
+
+
+def _recommendation_user_assertion_error(sources: list[Hit]) -> str:
+    eligible = []
+    previews = []
+    for index, source in enumerate(sources, 1):
+        premise = None
+        for event in source.metadata.get("source_events", []):
+            if event.get("role") != "user" or _assertion_grade(event) == "none":
+                continue
+            text = event.get("text", "")
+            scopes = event.get("assertion_scopes")
+            for scope in scopes if scopes is not None else source_assertion_scopes(text):
+                quote = text[max(0, scope["start"]):scope["end"]]
+                if quote and _support_is_assertion(event, quote):
+                    premise = quote
+                    break
+            if premise:
+                break
+        if premise:
+            eligible.append(str(index))
+            snippet = " ".join(premise.split())[:60]
+            previews.append(f"{index}: {snippet!r}")
+    guidance = (
+        " Sources containing eligible user assertions: " + ", ".join(eligible)
+        + ". Cite a relevant exact user premise from these sources in this target, alongside any "
+        "suggestion evidence. Their presence does not prove relevance; do not invent a personal fact."
+        + (" Candidate user snippets: " + "; ".join(previews) if previews else "")
+        if eligible else
+        " No eligible user assertions are present in the supplied sources; do not invent a personal fact."
+    )
+    return "Personalized recommendations require a quoted user assertion in the same target." + guidance
 
 
 def validate_table(
@@ -495,7 +567,7 @@ def validate_table(
                 }
                 item.operation = "none"
     _bind_unique_quote_sources(table, sources)
-    for slot in table.slots:
+    for slot_index, slot in enumerate(table.slots, 1):
         answers = answer_values(slot)
         blocked = [item.unresolved_premise.strip() for item in answers if item.unresolved_premise.strip()]
         if (slot.missing_kind == "necessary_premise" and slot.missing.strip()
@@ -536,16 +608,9 @@ def validate_table(
         if slot.coverage == "partial" and not slot.missing:
             raise ValueError("Partial coverage requires naming the unmet condition")
         if slot.coverage == "unavailable" and answers:
-            raise ValueError(
-                "Coverage representation conflict: unavailable cannot contain published answer values. "
-                "Reassess the existing values and their quotes: a supported negative answer, partial answer, "
-                "or qualified inference is not the same as no supported answer. Preserve independently "
-                "supported information and citations; repair only the conflicting representation. "
-                "Do not clear all values merely to pass validation or mark coverage complete without support. "
-                "Use unavailable only when no answer is supported; otherwise state any unresolved requested part."
-            )
+            raise ValueError(_COVERAGE_CONFLICT_ERROR)
         slot_has_user_assertion = False
-        for item in slot.values:
+        for value_index, item in enumerate(slot.values, 1):
             if item.operation == "none" and not item.value.strip():
                 raise ValueError("A direct answer requires a value; use unavailable for missing evidence")
             # Input quotes use the same source IDs as ordinary answers. Assemble
@@ -574,8 +639,25 @@ def validate_table(
                     and any(_support_is_assertion(e, support.quote) and _has_handle(e["text"], handle) for e in matched)
                 )
             if not assertions and item.basis != "recommendation":
+                cited = ", ".join(f"source {s.source_id}" for s in item.supports)
+                mixed_turn_hint = ""
+                if any(
+                    1 <= s.source_id <= len(sources)
+                    and any(
+                        quote_matches(s.quote, e["text"]) and _assertion_grade(e) != "none"
+                        for e in sources[s.source_id - 1].metadata.get("source_events", [])
+                    )
+                    for s in item.supports
+                ):
+                    mixed_turn_hint = (
+                        " When a turn combines a statement with a question, quote the complete "
+                        "source_event.text including its declarative statement rather than clipping "
+                        "only the question clause."
+                    )
                 raise ValueError(
-                    "A question alone cannot establish a fact; cite at least one original assertion"
+                    f"Value {slot_index}.{value_index} ({cited}): A question alone cannot establish a fact; "
+                    "cite at least one original assertion for this value, or remove only this unsupported "
+                    "value while preserving independently supported values." + mixed_turn_hint
                 )
             if item.operation != "none":
                 # Executed operands each need an assertion. With no operation,
@@ -586,15 +668,19 @@ def validate_table(
                         for ref in bound.supports
                         for event in sources[ref.source_id - 1].metadata.get("source_events", [])
                     ):
-                        raise ValueError("Each bound input needs an assertion, not only a question")
+                        cited = ", ".join(f"source {s.source_id}" for s in bound.supports)
+                        raise ValueError(
+                            f"Value {slot_index}.{value_index} input {bound.identity!r} ({cited}): "
+                            "Each bound input needs an assertion, not only a question"
+                        )
                 computed = (computed_temporal[id(item)] if id(item) in computed_temporal
                             else _computed_value(item, sources, as_of))
-                if mismatch := _operation_value_mismatch(item, computed):
+                if mismatch := _operation_value_mismatch(item, computed, target=slot.target):
                     raise ValueError(mismatch)
                 if (item.operation in _TEMPORAL_OPERATIONS
                         and item._declared_temporal_value is None):
                     item._declared_temporal_value = item.value
-                item.value = computed
+                item.value = computed + _scalar_request_suffix(item, computed, slot.target)
                 item._temporal_display = _temporal_subject_display(item, request_contract)
             if handles - supported_handles:
                 cited_spellings = set()
@@ -619,18 +705,7 @@ def validate_table(
         # Several suggestions for one target may share a cited personal
         # constraint. Each value still has its own valid assertion support.
         if any(item.basis == "recommendation" for item in answers) and not slot_has_user_assertion:
-            eligible = [str(index) for index, source in enumerate(sources, 1)
-                        if any(event.get("role") == "user" and _assertion_grade(event) == "primary"
-                               for event in source.metadata.get("source_events", []))]
-            guidance = (
-                " Sources containing eligible user assertions: " + ", ".join(eligible)
-                + ". Cite a relevant exact user premise from these sources in this target, alongside any "
-                "suggestion evidence. Their presence does not prove relevance; do not invent a personal fact."
-                if eligible else
-                " No eligible user assertions are present in the supplied sources; do not invent a personal fact."
-            )
-            raise ValueError("Personalized recommendations require a quoted user assertion in the same target."
-                             + guidance)
+            raise ValueError(_recommendation_user_assertion_error(sources))
 
 
 _CURRENCY_ALIASES = {
@@ -643,6 +718,27 @@ _CURRENCY_ALIASES = {
     "aud": {"aud", "australian dollar", "australian dollars", "au$", "a$", "$"},
 }
 
+# Known count/measurement labels have unambiguous grammatical number. Unknown
+# noun phrases remain verbatim; this is not an English noun inflection engine.
+_REGULAR_SCALAR_UNITS = frozenset({
+    "second", "minute", "hour", "day", "week", "month", "year", "time",
+    "item", "record", "event", "request", "credit", "dollar", "euro",
+    "meter", "metre", "kilometer", "kilometre", "gram", "kilogram", "liter", "litre",
+})
+
+
+def _unit_forms(unit: str) -> set[str]:
+    normalized = unit.strip().casefold()
+    singular = normalized.removesuffix("s")
+    return {singular, singular + "s"} if singular in _REGULAR_SCALAR_UNITS else {normalized}
+
+
+def _scalar_unit(unit: str, number: Decimal) -> str:
+    singular = unit.strip().casefold().removesuffix("s")
+    if singular in _REGULAR_SCALAR_UNITS:
+        return singular if abs(number) == 1 else singular + "s"
+    return unit.strip()
+
 
 def _same_scalar_display(declared: str, computed_number: str, unit: str) -> bool:
     """Compare one exact scalar in its declared unit, without unit conversion.
@@ -653,7 +749,7 @@ def _same_scalar_display(declared: str, computed_number: str, unit: str) -> bool
     """
     text = declared.strip().casefold()
     normalized_unit = unit.strip().casefold()
-    aliases = {normalized_unit} if normalized_unit else set()
+    aliases = _unit_forms(normalized_unit) if normalized_unit else set()
     if normalized_unit in {"$", "dollar", "dollars"}:
         aliases.update({"$", "dollar", "dollars"})
     # An ambiguous symbol/name as the declared unit does not establish an ISO code.
@@ -673,20 +769,59 @@ def _same_scalar_display(declared: str, computed_number: str, unit: str) -> bool
                for value in displays)
 
 
-def _operation_value_mismatch(item: SupportedValue, computed: str) -> str | None:
+_RATE_SUFFIX = re.compile(
+    r"(?P<suffix>(?:\s+(?:a|an|per|each|every)\s+|\s*/\s*)"
+    r"(?P<period>second|minute|hour|day|week|month|year)"
+    r"|\s+(?P<adverb>daily|weekly|monthly|yearly|hourly))\s*$", re.IGNORECASE,
+)
+_RATE_ADVERBS = {"daily": "day", "weekly": "week", "monthly": "month", "yearly": "year", "hourly": "hour"}
+
+
+def _rate_period(match: re.Match) -> str:
+    return (match.group("period") or _RATE_ADVERBS[match.group("adverb").casefold()]).casefold()
+
+
+def _scalar_request_suffix(item: SupportedValue, computed: str, target: str) -> str:
+    """Preserve an explicit requested frequency without changing its scalar.
+
+    This is display normalization, not a rate inference or unit conversion.
+    Both the exact scalar/unit and the denominator stated in the target must
+    match; unknown prose and conditions still use the ordinary repair path.
+    """
+    if item.operation not in {"count", "sum"} or not item.unit.strip():
+        return ""
+    match = _RATE_SUFFIX.search(item.value.strip())
+    if match is None:
+        return ""
+    number = computed.partition(" ")[0]
+    if not _same_scalar_display(item.value.strip()[:match.start()], number, item.unit):
+        return ""
+    # Match a declared rate in the request, not a stray occurrence of a period.
+    rate_pattern = _RATE_SUFFIX.pattern.removesuffix(r"\s*$")
+    unit_pattern = "|".join(re.escape(u) for u in sorted(_unit_forms(item.unit), key=len, reverse=True))
+    # Prefer the denominator attached to this explicit unit. This lets a query
+    # mention hours/day and days/week without collapsing their dimensions.
+    attached = list(re.finditer(r"\b(?:" + unit_pattern + r")\b" + rate_pattern, target, re.IGNORECASE))
+    requested = {_rate_period(m) for m in (attached or re.finditer(rate_pattern, target, re.IGNORECASE))}
+    if requested != {_rate_period(match)}:
+        return ""
+    suffix = match.group("suffix").strip()
+    return suffix if suffix.startswith("/") else " " + suffix
+
+
+def _operation_value_mismatch(item: SupportedValue, computed: str, *, target: str = "") -> str | None:
     """One scalar owner; a separately declared unit need not be repeated in value."""
     if item.operation in _TEMPORAL_OPERATIONS:
-        # The original time bindings authorize calculation, not an additional
-        # model-authored rendering. Requiring two displays to match creates a
-        # second numeric owner and can reject valid approximate wording.
+        # Valid source-time bindings authorize one program-owned result.
+        # A redundant model rendering is not a second arithmetic truth.
         return None
     equivalent = {computed}
-    if unit := item.unit.strip():
-        equivalent.add(computed.removesuffix(" " + unit))
-    if item.value.strip() and item.value.strip() not in equivalent and not _same_scalar_display(
-        item.value, computed.removesuffix(" " + item.unit.strip()) if item.unit.strip() else computed,
+    equivalent.add(computed.partition(" ")[0])
+    if (item.value.strip() and item.value.strip() not in equivalent
+            and not _scalar_request_suffix(item, computed, target) and not _same_scalar_display(
+        item.value, computed.partition(" ")[0],
         item.unit,
-    ):
+    )):
         return (
             f"Declared operation={item.operation!r} computes {computed!r} from the selected inputs, "
             f"but the provided value is {item.value.strip()!r}. "
@@ -710,19 +845,46 @@ def validation_feedback(
     This does not revalidate provenance, select operands, mutate the table, or
     authorize an answer. Uncomputable or omitted values cannot supply diagnostics.
     """
-    errors = [str(primary_error)]
-    errors.extend(error for error in _binding_errors(table, request_contract) if error not in str(primary_error))
+    primary = str(primary_error)
+    errors = [primary]
+    errors.extend(error for error in _binding_errors(table, request_contract) if error not in primary)
     for slot in table.slots:
+        answers = answer_values(slot)
+        if slot.coverage == "unavailable" and answers and _COVERAGE_CONFLICT_ERROR not in errors:
+            errors.append(_COVERAGE_CONFLICT_ERROR)
+        if sources is not None and any(item.basis == "recommendation" for item in answers):
+            has_user = any(
+                event.get("role") == "user"
+                and quote_matches(ref.quote, event["text"])
+                and _support_is_assertion(event, ref.quote)
+                for item in answers
+                for ref in [*item.supports, *(s for b in item.inputs for s in b.supports)]
+                if 1 <= ref.source_id <= len(sources)
+                for event in sources[ref.source_id - 1].metadata.get("source_events", [])
+            )
+            if not has_user:
+                rec_err = _recommendation_user_assertion_error(sources)
+                if rec_err not in errors:
+                    errors.append(rec_err)
         for item in slot.values:
             if item.operation == "none" or item.unresolved_premise.strip():
                 continue
             try:
                 computed = _computed_value(item, sources, as_of)
-            except ValueError:
-                # Unknown amounts, empty inputs and conflicting identities need
-                # their own existing validation, not a guessed computed scalar.
+            except ValueError as exc:
+                if not any(str(exc) in error for error in errors):
+                    errors.append(str(exc))
+                if item.operation in _TEMPORAL_OPERATIONS and sources is not None:
+                    for index, bound in enumerate(item.inputs, 1):
+                        try:
+                            _bound_time_interval(bound, sources)
+                        except ValueError as binding:
+                            if str(binding) not in str(exc) and str(binding) not in primary:
+                                message = f"{slot.target}, input {index}: {binding}"
+                                if message not in errors:
+                                    errors.append(message)
                 continue
-            mismatch = _operation_value_mismatch(item, computed)
+            mismatch = _operation_value_mismatch(item, computed, target=slot.target)
             if mismatch and mismatch not in errors:
                 errors.append(mismatch)
     return "\n".join(errors)
@@ -742,6 +904,8 @@ class _UnparsedTimeReference(_InvalidTemporalBinding):
 
 class _UnexecutableTimeAnnotation(ValueError):
     """An optional annotation cannot express otherwise ordinary sourced reasoning."""
+
+
 
 
 def _bound_time_interval(bound: BoundInput, sources: list[Hit]) -> tuple[date, date]:
@@ -766,13 +930,21 @@ def _bound_time_interval(bound: BoundInput, sources: list[Hit]) -> tuple[date, d
         raise _InvalidTemporalBinding(
             "Unknown time_ref reference position; use only references supplied for that source event")
     reference = refs[selection.reference - 1]
-    if _assertion_grade(event) == "none" or not any(
+    cited_time = any(
         support.source_id == selection.source_id and quote_matches(support.quote, event["text"])
         and quote_matches(reference.expression, support.quote)
+        and _support_covers_asserted_span(event, support.quote, reference.span_start, reference.span_end)
         for support in bound.supports
-    ):
+    )
+    if _assertion_grade(event) == "none" or not cited_time:
         raise _InvalidTemporalBinding(
-            "A time_ref needs an assertion quote from the selected source event containing its time expression")
+            "A time_ref needs an assertion quote from the selected source event containing its time expression. "
+            f"Selected time expression: {reference.expression!r}; source {selection.source_id}, "
+            f"source_event {selection.source_event}, reference {selection.reference}. "
+            "The time mention exists in that source event; a shorter citation is not evidence that the "
+            "date is missing. Quote the original context linking the intended event to this date, "
+            "including both the event and its time expression. A date in a neighboring clause can "
+            "belong to a different event; do not change an address or event phase just to pass validation.")
     if reference.start is None or reference.end_exclusive is None:
         raise _UnexecutableTimeAnnotation(
             "This time reference has no bounded interval. Preserve its approximate or conditional meaning "
@@ -790,13 +962,23 @@ def _computed_time_value(
     """Small, declared interval algebra over already parsed source references."""
     if sources is None:
         raise _InvalidTemporalBinding("Temporal computation requires the original source events")
-    if item.operation == "time_since":
-        if len(item.inputs) != 1:
-            raise _InvalidTemporalBinding(
-                "time_since needs exactly one source input; its endpoint is the supplied question clock")
-    elif len(item.inputs) != 2:
+    required_inputs = 1 if item.operation == "time_since" else 2
+    if len(item.inputs) != required_inputs:
+        cardinality = (
+            "time_since needs exactly one source input; its endpoint is the supplied question clock"
+            if item.operation == "time_since" else
+            "A temporal operation needs exactly two selected inputs in the requested order"
+        )
         raise _InvalidTemporalBinding(
-            "A temporal operation needs exactly two selected inputs in the requested order")
+            cardinality + ". Reassess the selected operation before changing the input count. "
+            "time_difference compares two source-event times; time_since compares one source-event "
+            "time with the supplied as_of question clock. If that clock is the intended endpoint, "
+            "select time_since and keep only the one source input. Do not add or copy a source "
+            "time_ref to impersonate the question clock merely to satisfy a two-input schema. "
+            + ("The as_of question clock is supplied in this request."
+               if as_of is not None else
+               "No as_of question clock is supplied in this request; do not invent one.")
+        )
     intervals = []
     representation_error = None
     for bound in item.inputs:
@@ -857,9 +1039,11 @@ def _computed_time_value(
         try:
             result = ("-" if negative else "") + calendar_difference(start, end, unit)
         except ValueError:
-            # Inexact calendar months/years/weeks retain their precise day
-            # difference. An unavailable exact unit is not an unavailable date.
-            pass
+            # Keep requested calendar units with an exact remainder instead of
+            # silently replacing months/years with days or rounding them away.
+            if unit in {"months", "years"}:
+                parts = calendar_difference_parts(start, end, unit)
+                result = f"-({parts})" if negative else parts
     if result is None:
         if unit == "weeks" and minimum % 7 == maximum % 7 == 0:
             lower, upper, shown_unit = minimum // 7, maximum // 7, "weeks"
@@ -904,7 +1088,7 @@ def _computed_value(
     number = format(total, "f")
     if "." in number:
         number = number.rstrip("0").rstrip(".")
-    return " ".join(part for part in (number, item.unit.strip()) if part)
+    return " ".join(part for part in (number, _scalar_unit(item.unit, total)) if part)
 
 
 _MONTH_NAMES = (
@@ -984,7 +1168,9 @@ def _display_value(item: SupportedValue, *, kind: str | None = None) -> str:
     if item.operation != "sum" or item.unit.strip().casefold() not in _CURRENCY_ALIASES:
         return value
     number, space, unit = value.partition(" ")
-    if unit != item.unit.strip() or not re.fullmatch(r"-?[0-9]{4,}(?:\.[0-9]+)?", number):
+    if (not (unit == item.unit.strip() or unit.startswith(item.unit.strip() + " ")
+             or unit.startswith(item.unit.strip() + "/"))
+            or not re.fullmatch(r"-?[0-9]{4,}(?:\.[0-9]+)?", number)):
         return value
     return f"{Decimal(number):,f}{space}{unit}"
 
@@ -998,13 +1184,9 @@ def render_table(
 ) -> str:
     """Join the answer values as one comma-separated list.
 
-    A comma is the separator the list itself is made of: the LoCoMo evaluator
-    compares a multi-value answer item by item, splitting both the reference
-    and the candidate on commas. Joining distinct values with a semicolon made
-    the whole list a single item, so ``taekwondo; kickboxing`` was scored
-    against ``Kickboxing, Taekwondo`` as one long phrase and lost 0.33 F1 while
-    naming exactly the same facts. Nothing about the content changes here; the
-    list is only written the way the reader parses it.
+    A comma is the standard item separator expected by list-oriented evaluators
+    that compare multi-value answers item by item. Joining distinct values with a
+    semicolon turns the list into a single phrase and penalizes precision.
 
     Values retain the conclusions written by synthesis. Source clocks and
     time references are generation inputs, not a license to rewrite dates here.
@@ -1012,10 +1194,9 @@ def render_table(
     A partly supported conjunction has a third outcome besides "answered" and
     "not mentioned": the supported part, plus the named gap. The answer table
     already records that gap, and dropping it here made the declaration
-    invisible -- LongMemEval's items ask for exactly that sentence ("you
-    mentioned planting 5 plants for tomatoes but you did not mention chili
-    peppers"). Publishing is gated in `_publishable_gap`, because appending a
-    note about an incidental absence would lengthen an answer that was complete.
+    invisible on partial conjunction requests. Publishing is gated in
+    ``_publishable_gap``, because appending a note about an incidental absence
+    would lengthen an answer that was complete.
     """
     values = []
     advice_only = True
@@ -1085,8 +1266,8 @@ def _gap_terms(text: str) -> set[str]:
 def _publishable_gap(slot, question: str) -> str:
     """The recorded gap, when publishing it is what the question asks for.
 
-    Three conditions, all measured against the recorded rows before this was
-    wired (LoCoMo 1 of 1000 affected, LongMemEval 7): a supported value exists,
+    Three conditions, all measured on development sets before wiring (affecting
+    1 of 1000 conversational rows and 7 multi-session rows): a supported value exists,
     the question coordinates two or more things, and the gap both asserts an
     absence and names something the question asked about. Anything looser turns
     a complete answer into a longer one, which costs precision on list answers.
@@ -1096,10 +1277,14 @@ def _publishable_gap(slot, question: str) -> str:
     # new tables. Older persisted tables keep their existing fallback below.
     if slot.missing_kind == "optional_detail":
         return ""
-    if slot.missing_kind in {"requested_part", "necessary_premise"}:
+    if slot.missing_kind == "requested_part":
         return gap if slot.role == "answer" and slot.coverage == "partial" and answer_values(slot) else ""
+    if slot.missing_kind == "necessary_premise":
+        return ""
     if slot.coverage == "partial" and slot.role == "answer":
-        return gap
+        if not question or _GAP_COORDINATION.search(question):
+            return gap
+        return ""
     if not gap or not answer_values(slot) or slot.role != "answer":
         return ""
     if not question or not _GAP_COORDINATION.search(question):

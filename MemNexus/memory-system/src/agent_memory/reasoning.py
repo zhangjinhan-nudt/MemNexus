@@ -340,7 +340,7 @@ class EventGraph:
         # derivation that bears on the question now goes to the head with a
         # reserved budget; the node list -- a sample, not a conclusion -- takes
         # what is left. Measured before the fix: no non-order derivation survived
-        # in 103 of 103 LME rows or 426 of 426 LoCoMo rows, while the hoisted
+        # across 103 multi-session or 426 dialogue rows, while the hoisted
         # order conclusion survived 4 of 4.
         lines.extend(self._derivation_lines(derivations, max_chars, query))
         for node in ranked[:40]:

@@ -9,13 +9,14 @@ from unittest.mock import patch
 
 import httpx
 
-from agent_memory.models import Event, ExtractionWindow, Session, Turn
+from agent_memory.models import Event, ExtractionResult, ExtractionWindow, Session, Turn
 from agent_memory.ports import ModelNotConfigured, ModelRequestError
 from agent_memory.providers import (
     CallableModel,
     ModelOutputError,
     OpenAICompatibleModel,
     UnconfiguredModel,
+    _normalize_inferred_retention,
     build_model,
 )
 from agent_memory.settings import Settings
@@ -55,7 +56,102 @@ def sample_extraction() -> dict:
     }
 
 
+def relative_cost_extraction():
+    texts = ["The first lamp cost $100.", "The second lamp cost half as much as the first lamp."]
+    window = ExtractionWindow(session=Session(session_id="session1"), context_turns=[], new_turns=[
+        Turn(turn_id=f"turn{i}", session_id="session1", sequence=i + 1, request_id=str(i),
+             events=[Event(role="user", content=text)]) for i, text in enumerate(texts)
+    ])
+    references = [{"turn_id": turn.turn_id, "event_index": 0, "quote": text}
+                  for turn, text in zip(window.new_turns, texts)]
+    response = {"candidates": [
+        {"content": texts[0], "subject": "user", "predicate": "first lamp price", "value": "$100",
+         "assertion": "stated", "durable": True, "scope_type": "user", "evidence": references[:1]},
+        {"content": "The second lamp cost half the first lamp's price, implying $50.", "subject": "user",
+         "predicate": "second lamp price", "value": "$50", "assertion": "inferred", "durable": True,
+         "scope_type": "user", "evidence": references},
+    ], "summary": "Two lamp purchases, one price derived from the other."}
+    return window, response
+
+
 class ProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_inferred_retention_preserves_mixed_batch_without_repair_or_fact_upgrade(self):
+        window, data = relative_cost_extraction()
+        expected = ExtractionResult.model_validate(data).model_dump()
+        expected["candidates"][1]["durable"] = False
+        for flag in ("0", "1"):
+            with self.subTest(flag=flag), patch.dict(os.environ, {"MEMORY_EXPERIMENT_DROP_QUESTION_CANDIDATES": flag}):
+                prompts, trace = [], []
+                def chat(prompt):
+                    prompts.append(prompt)
+                    return json.dumps(data)
+                model = CallableModel(chat)
+                model._trace = trace.append
+                result = await model.extract(window)
+                self.assertEqual(result.model_dump(), expected)
+                self.assertEqual(len(prompts), 1)
+                self.assertEqual(model.rejected_question_candidates, 0)
+                self.assertEqual(model.validation_rejections, {})
+                self.assertEqual(model.validation_corrections, {"inferred_memory_is_non_durable": 1})
+                corrections = [entry for entry in trace if entry.get("event") == "candidate_normalizations"]
+                self.assertEqual(len(corrections), 1)
+                self.assertEqual(corrections[0]["corrections"][0]["candidate_index"], 1)
+
+    def test_inferred_retention_is_idempotent_and_keeps_other_assertions(self):
+        _, data = relative_cost_extraction()
+        data["candidates"].append({**data["candidates"][1], "assertion": "hypothetical"})
+        result = ExtractionResult.model_validate(data)
+        original = result.candidates[1]
+        self.assertEqual(len(_normalize_inferred_retention(result)), 1)
+        self.assertTrue(original.durable)
+        self.assertTrue(result.candidates[0].durable)
+        self.assertTrue(result.candidates[2].durable)
+        before = result.model_dump()
+        self.assertEqual(_normalize_inferred_retention(result), [])
+        self.assertEqual(result.model_dump(), before)
+
+    async def test_inferred_retention_does_not_bypass_literal_evidence_validation(self):
+        window, data = relative_cost_extraction()
+        data["candidates"][1]["evidence"] = [
+            {"turn_id": "turn1", "event_index": 0, "quote": "The second lamp cost $50."}]
+        for flag in ("0", "1"):
+            with self.subTest(flag=flag), patch.dict(os.environ, {"MEMORY_EXPERIMENT_DROP_QUESTION_CANDIDATES": flag}):
+                prompts = []
+                def chat(prompt):
+                    prompts.append(prompt)
+                    return json.dumps(data)
+                model = CallableModel(chat)
+                if flag == "0":
+                    with self.assertRaisesRegex(ModelOutputError, "exact substring"):
+                        await model.extract(window)
+                    self.assertEqual(len(prompts), 2)
+                else:
+                    result = await model.extract(window)
+                    self.assertEqual([c.predicate for c in result.candidates], ["first lamp price"])
+                    self.assertEqual(len(prompts), 1)
+                    self.assertEqual(sum(model.validation_rejections.values()), 1)
+
+    async def test_inferred_retention_does_not_rebind_project_scope(self):
+        window, data = relative_cost_extraction()
+        data["candidates"][1]["scope_type"] = "project"
+        model = CallableModel(lambda _: json.dumps(data))
+        with self.assertRaisesRegex(ModelOutputError, "Project memory requires a project session"):
+            await model.extract(window)
+
+    async def test_invalid_repair_recovers_initial_complete_candidate_object(self):
+        data = sample_extraction()
+        valid = data["candidates"][0]
+        data["candidates"] = [valid, {**valid, "predicate": "x" * 101}]
+        replies = iter([json.dumps(data), '{"candidates": ['])
+        async def chat(prompt):
+            return next(replies)
+        model = CallableModel(chat)
+        result = await model.extract(sample_window())
+        self.assertEqual(len(result.candidates), 1)
+        self.assertEqual(result.candidates[0].predicate, valid["predicate"])
+        self.assertEqual(result.summary, data["summary"])
+
+
     async def test_repaired_extraction_keeps_whole_valid_candidates_under_both_policies(self):
         data = sample_extraction()
         valid = data["candidates"][0]

@@ -134,7 +134,7 @@ def test_reader_receives_minimal_anchored_contract_and_unmodified_question_sourc
     question, quote = "Which color does Inez prefer for a hiking bag?", "I prefer blue for my hiking bag."
     plan = QueryPlan(subject="Kai", semantic_queries=["irrelevant search phrase"],
                      required_info=["invented background premise"], answer_contract=AnswerContract(outputs=[
-                         AnswerOutput(output_id="color", question_span=question, subjects=["Inez"],
+                         AnswerOutput(output_id="color", question_span=question, operator="set", subjects=["Inez"],
                                       relation="preferred color", qualifier="for a hiking bag", relation_refs=[1],
                                       retrieval_relations=[("Inez", "preferred color")],
                                       required_inputs=["Date of first purchase"]),

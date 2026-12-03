@@ -246,11 +246,11 @@ def test_time_since_uses_one_source_and_supplied_question_date(source_date, ques
 
 @pytest.mark.parametrize("operation", ["time_since", "time_difference"])
 @pytest.mark.parametrize("start,end,unit,expected", [
-    ("2030-01-31", "2030-02-28", "months", "28 days"),
-    ("2030-07-01", "2031-07-02", "years", "366 days"),
-    ("2032-02-29", "2033-02-28", "years", "365 days"),
+    ("2030-01-31", "2030-02-28", "months", "1 month"),
+    ("2030-07-01", "2031-07-02", "years", "1 year and 1 day"),
+    ("2032-02-29", "2033-02-28", "years", "1 year"),
 ])
-def test_inexact_calendar_unit_falls_back_to_exact_days(operation, start, end, unit, expected):
+def test_inexact_calendar_unit_preserves_calendar_parts(operation, start, end, unit, expected):
     sources = [source(f"The first event happened on {start}.")]
     inputs = [operand(sources, 1, "first event")]
     if operation == "time_difference":
@@ -342,10 +342,10 @@ def test_approximate_month_display_does_not_reject_a_source_bound_day_difference
     sources = [source("The event happened on 2030-05-03.")]
     answer = table(sources, operation="time_since", unit="months", value="About two months ago",
                    inputs=[operand(sources, 1, "event")])
-    assert execute(answer, sources, as_of="2030-07-01") == "59 days ago"
+    assert execute(answer, sources, as_of="2030-07-01") == "1 month and 28 days ago"
     assert binding_audit(answer)["computed_temporal"][0] == {
         "slot": 1, "value": 1, "operation": "time_since",
-        "declared": "About two months ago", "computed": "59 days ago"}
+        "declared": "About two months ago", "computed": "1 month and 28 days ago"}
 
 
 def test_reversed_order_prose_is_replaced_but_preserved_in_existing_audit():

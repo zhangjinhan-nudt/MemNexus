@@ -9,6 +9,7 @@ import pytest
 from agent_memory.long_term import LongTermMemory
 from agent_memory.models import Candidate, Event, Evidence, EvolutionInput, ExtractionResult, Scope, TurnInput
 from agent_memory.runtime import MemoryRuntime
+from agent_memory.providers import CallableModel
 from agent_memory.settings import Settings
 from agent_memory.store import SQLiteStore
 
@@ -151,6 +152,43 @@ def test_explicit_request_does_not_override_session_scope(tmp_path, enabled):
             assert memory.scope_id == session_id
             other = runtime.store.create_session(OWNER)
             assert not (await runtime.search(OWNER, other.session_id, QUESTION)).results
+        finally:
+            await runtime.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_normalized_inference_stays_readable_locally_without_cross_session_promotion(tmp_path, enabled):
+    path, session_id, response = seed(tmp_path)
+    extraction = ExtractionResult.model_validate_json(response)
+    extraction.candidates[0].assertion = "inferred"
+    response = extraction.model_dump_json()
+
+    async def run():
+        calls = []
+        def chat(prompt):
+            calls.append(prompt)
+            return response
+        model = CallableModel(chat)
+        runtime = MemoryRuntime(Settings(db_path=path, promotion_enabled=enabled, planner_mode="rule",
+                                         maintenance_interval=0), model=model)
+        try:
+            result = await runtime.extract(OWNER, session_id)
+            [memory] = result["memories"]
+            assert len(calls) == 1
+            assert memory.assertion == "inferred" and memory.durable is False
+            assert memory.tier == "short" and memory.scope_type == "user"
+            assert memory.scope_id == OWNER.owner_id
+            assert memory.content == extraction.candidates[0].content
+            assert not runtime.store.memories(OWNER, tier="long")
+            assert (await runtime.search(OWNER, session_id, QUESTION)).results
+            other = runtime.store.create_session(OWNER, project_id="project-a")
+            assert not (await runtime.search(OWNER, other.session_id, QUESTION)).results
+            with pytest.raises(ValueError, match="Promotion requires a durable short memory"):
+                runtime.store.evolve(OWNER, memory.memory_id,
+                                     EvolutionInput(action="promote", expected_version=memory.version))
+            assert runtime.store.get_memory(OWNER, memory.memory_id).tier == "short"
         finally:
             await runtime.close()
 

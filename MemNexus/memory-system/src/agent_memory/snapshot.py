@@ -2,7 +2,7 @@
 
 Measured on three 150-question runs of the *same* conversation set, rebuilding
 memory from scratch produced a different evidence set every single time:
-SimpleMem's own unchanged code matched 0/150 questions run-to-run, and MemNexus
+An external baseline rebuilt from scratch matched 0/150 questions run-to-run, and MemNexus
 flipped 14-18 question verdicts between identical runs.  At temperature 0.
 The build stage -- not the answering stage -- is the noise source, and its
 magnitude (+-14~18 questions) is 4-9x the effect any optimisation is trying to

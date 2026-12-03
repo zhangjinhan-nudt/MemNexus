@@ -45,7 +45,7 @@ def estimate_tokens(text: str) -> int:
 
 
 def _terms(text: str) -> set[str]:
-    stop = {"the", "is", "a", "an", "what", "was", "of", "my", "me", "please", "and"}
+    stop = set("the is a an what was of my me please and in or did at do does am are were i you he she it we they to for with our your their".split())
     result: set[str] = set()
     for piece in re.findall(r"[a-z0-9_]+|[\u4e00-\u9fff]+", text.lower()):
         if not re.search(r"[\u4e00-\u9fff]", piece):
@@ -61,6 +61,8 @@ def _terms(text: str) -> set[str]:
                 result.update(segment[i : i + 2] for i in range(len(segment) - 1))
     return result
 
+
+_terms.lexical_revision = "function-words-v2"
 
 def _overlap(query_terms: set[str], content: str) -> float:
     return len(query_terms & _terms(content)) / len(query_terms) if query_terms else 0.0

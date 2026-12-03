@@ -6,8 +6,10 @@ surface calendar rules, not a general temporal reasoning or date parser model.
 """
 
 import re
+from calendar import monthrange
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
 from typing import Literal
 
 
@@ -190,7 +192,9 @@ _ROLLING_PERIOD = re.compile(
 )
 
 
-def derive_times(text: str, anchor: datetime | None) -> list[TemporalDerivation]:
+@lru_cache(maxsize=4096)
+def _derive_times_cached(text: str, anchor_iso: str | None) -> tuple[TemporalDerivation, ...]:
+    anchor = datetime.fromisoformat(anchor_iso) if anchor_iso is not None else None
     # Absolute expressions do not need a clock. Relative rules below run only
     # with a supplied aware clock in the supported calendar range.
     day = anchor.date() if anchor is not None and anchor.tzinfo is not None else None
@@ -338,31 +342,18 @@ def derive_times(text: str, anchor: datetime | None) -> list[TemporalDerivation]
         if amount > 1000:
             continue
         unit = unit.lower()
-        if unit.startswith("year"):
-            if day.year <= amount:
-                continue
-            start, end, precision = date(day.year - amount, 1, 1), date(day.year - amount + 1, 1, 1), "year"
-        elif unit.startswith("month"):
-            if (day.year - 1) * 12 + day.month - 1 < amount:
-                continue
-            start, end, precision = _month(day, -amount), _month(day, 1 - amount), "month"
-        elif unit.startswith("week"):
-            # An explicit exact offset is elapsed days from this source's
-            # calendar date, not an ISO-week bucket. Keep the modifier in the
-            # expression/span so consumers can audit why precision is a day.
-            base = day if match.group("exact") else monday
-            if base.toordinal() <= amount * 7:
-                continue
-            start = base - timedelta(weeks=amount)
-            if match.group("exact"):
-                end, precision = start + timedelta(days=1), "day"
-            else:
-                end, precision = start + timedelta(weeks=1), "week"
-        else:
-            if day.toordinal() <= amount:
-                continue
-            start = day - timedelta(days=amount)
-            end, precision = start + timedelta(days=1), "day"
+        # One elapsed-offset interpretation feeds retrieval, reader metadata
+        # and execution. "A week ago" is not the previous ISO calendar week;
+        # "a month ago" keeps the same unit-width uncertainty used by ordering.
+        # Lexical precision remains coarse so it cannot become a hard question
+        # filter merely because a week's conversion has no width.
+        singular = unit.removesuffix("s")
+        low, high = _OFFSET_UNIT_DAYS[singular]
+        if day.toordinal() <= high * amount:
+            continue
+        start = day - timedelta(days=high * amount)
+        end = day - timedelta(days=low * amount) + timedelta(days=1)
+        precision = "day" if singular == "day" or (singular == "week" and match.group("exact")) else singular
         add(match, start, end, precision, "elapsed_units_ago")
     for match in re.finditer(
         r"\b(last|this|next|past|coming)\s+(summer|winter|spring|fall|autumn)\b", text, re.IGNORECASE
@@ -372,7 +363,12 @@ def derive_times(text: str, anchor: datetime | None) -> list[TemporalDerivation]
         span = _season_span(season, day, direction)
         if span is not None:
             add(match, span[0], span[1], "season", f"source_relative_{season}")
-    return found
+    return tuple(found)
+
+
+def derive_times(text: str, anchor: datetime | None) -> list[TemporalDerivation]:
+    anchor_iso = anchor.isoformat() if anchor is not None else None
+    return list(_derive_times_cached(text, anchor_iso))
 
 
 # Rules whose span is fixed by the text itself, not by the moment of asking: an
@@ -549,7 +545,7 @@ def intervals_order(left, right):
 
 # A relative expression ("two weeks ago") is an offset from the moment of
 # speaking, not a calendar span. Snapping it to a calendar month -- which
-# `derive_times` does for ordering -- throws away exactly the quantity that
+# a calendar-bucket projection would do -- throws away exactly the quantity that
 # makes it comparable with another relative expression. The offset lives in its
 # own space, with the unit's width as uncertainty: a month is 28-31 days, a week
 # is 7, a day is 1.
@@ -623,24 +619,15 @@ def _supplied_clock(value: datetime | str | None) -> datetime | None:
     return None
 
 
-def resolve_time_references(
+@lru_cache(maxsize=4096)
+def _resolve_time_references_cached(
     text: str,
-    *,
-    source_time: datetime | str | None = None,
-    question_time: datetime | str | None = None,
-    clock: Literal["source", "question"] = "source",
-    include_utterance: bool = False,
-) -> list[TimeReference]:
-    """One calendar view for source evidence, question windows and validation.
-
-    A missing source clock never falls back to question time or a date merely
-    mentioned in the text. Absolute dates need no clock. Relative and incomplete
-    expressions require the explicitly selected clock. Results identify time
-    mentions only: callers must bind their roles before executing an operation.
-    """
-    if clock not in {"source", "question"}:
-        raise ValueError("clock must be source or question")
-    anchor = _supplied_clock(source_time if clock == "source" else question_time)
+    source_iso: str | None,
+    question_iso: str | None,
+    clock: Literal["source", "question"],
+    include_utterance: bool,
+) -> tuple[TimeReference, ...]:
+    anchor = _supplied_clock(source_iso if clock == "source" else question_iso)
     records: list[TimeReference] = []
     occupied: list[tuple[int, int]] = []
 
@@ -720,7 +707,29 @@ def resolve_time_references(
                 (anchor.date() + timedelta(days=1)).isoformat(), "day", "utterance",
                 anchor.isoformat(), clock, "utterance_clock", 0, 0))
     # Preserve mentions with different roles and offsets, even on the same day.
-    return sorted(records, key=lambda item: (item.span_start, item.span_end, item.kind))
+    return tuple(sorted(records, key=lambda item: (item.span_start, item.span_end, item.kind)))
+
+
+def resolve_time_references(
+    text: str,
+    *,
+    source_time: datetime | str | None = None,
+    question_time: datetime | str | None = None,
+    clock: Literal["source", "question"] = "source",
+    include_utterance: bool = False,
+) -> list[TimeReference]:
+    """One calendar view for source evidence, question windows and validation.
+
+    A missing source clock never falls back to question time or a date merely
+    mentioned in the text. Absolute dates need no clock. Relative and incomplete
+    expressions require the explicitly selected clock. Results identify time
+    mentions only: callers must bind their roles before executing an operation.
+    """
+    if clock not in {"source", "question"}:
+        raise ValueError("clock must be source or question")
+    src_iso = source_time.isoformat() if isinstance(source_time, datetime) else source_time
+    q_iso = question_time.isoformat() if isinstance(question_time, datetime) else question_time
+    return list(_resolve_time_references_cached(text, src_iso, q_iso, clock, include_utterance))
 
 
 def anchored_dates(
@@ -763,3 +772,29 @@ def calendar_difference(start: date, end: date, unit: str) -> str:
     else:
         raise ValueError("Unsupported calendar difference unit")
     return f"{number} {unit}"
+
+
+def calendar_difference_parts(start: date, end: date, unit: str) -> str:
+    """Exact anniversary-based months/years plus the remaining calendar days.
+
+    A month anniversary uses the last valid day when the starting day does not
+    exist in that month. This never rounds 68 days to an asserted whole 2 months.
+    """
+    if end < start or unit not in {"months", "years"}:
+        raise ValueError("Calendar parts require ordered dates and months/years")
+    months = (end.year - start.year) * 12 + end.month - start.month
+
+    def anniversary(count: int) -> date:
+        year, month0 = divmod(start.year * 12 + start.month - 1 + count, 12)
+        month = month0 + 1
+        return date(year, month, min(start.day, monthrange(year, month)[1]))
+
+    if anniversary(months) > end:
+        months -= 1
+    days = (end - anniversary(months)).days
+    pairs = [(months, "month"), (days, "day")]
+    if unit == "years":
+        years, months = divmod(months, 12)
+        pairs = [(years, "year"), (months, "month"), (days, "day")]
+    return " and ".join(f"{number} {label}{'' if number == 1 else 's'}"
+                        for i, (number, label) in enumerate(pairs) if i == 0 or number)

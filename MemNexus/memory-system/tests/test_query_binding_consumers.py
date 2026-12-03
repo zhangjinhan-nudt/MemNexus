@@ -103,7 +103,7 @@ def test_runtime_consumes_final_plan_policy_without_reclassifying_it(tmp_path, m
         def indexed(question, plan, records, selected, **kwargs):
             assert question == query and plan == final
             assert plan.query_entities == ["user"]
-            assert kwargs["limit"] == 32
+            assert kwargs["limit"] == 6
             return []
 
         from agent_memory.grounding import ground_evidence
@@ -114,7 +114,7 @@ def test_runtime_consumes_final_plan_policy_without_reclassifying_it(tmp_path, m
             # public citation catalog remains bounded and serialized below.
             assert 20 <= kwargs["max_sources"] <= 120
             from agent_memory.prompt_codec import SOURCE_CATALOG_OVERHEAD
-            assert kwargs["budget"] + SOURCE_CATALOG_OVERHEAD == 15840
+            assert kwargs["budget"] + SOURCE_CATALOG_OVERHEAD == 11500
             assert callable(kwargs["source_cost"])
             return ground_evidence(question, plan, hits, **kwargs)
 
@@ -182,7 +182,8 @@ def test_real_search_contract_route_reaches_runtime_budget_and_citations(tmp_pat
             assert 7 <= kwargs["max_sources"] <= 120  # top_k constrains memory retrieval, not raw units
             from agent_memory.prompt_codec import SOURCE_CATALOG_OVERHEAD
             # The source catalog wrapper shares the same final envelope.
-            assert kwargs["budget"] + SOURCE_CATALOG_OVERHEAD == 15840
+            expected_budget = 11500 if operator == "set" else 8000
+            assert kwargs["budget"] + SOURCE_CATALOG_OVERHEAD == expected_budget
             assert callable(kwargs["source_cost"])
             return ground_evidence(query, plan, hits, **kwargs)
 

@@ -105,8 +105,10 @@ def _extraction_hint(hit: Hit, event: dict) -> dict:
     if metadata.get("attribution_conflict") or not metadata.get("subject") or not metadata.get("predicate"):
         return {}
 
-    def spans(references):
+    def spans(references, *, check_assertion: bool = False):
         found = set()
+        text = event["text"]
+        full_supported = None
         for reference in references:
             if (reference.get("turn_id"), reference.get("event_index")) != (
                 event.get("turn_id"), event.get("event_index")
@@ -116,16 +118,26 @@ def _extraction_hint(hit: Hit, event: dict) -> dict:
             if not quote:
                 continue
             start, end = reference.get("start"), reference.get("end")
+            loc = None
             if start is not None or end is not None:
                 origin = event.get("start")
                 if (type(start) is int and type(end) is int and type(origin) is int
-                        and 0 <= start - origin < end - origin <= len(event["text"])
-                        and event["text"][start - origin:end - origin] == quote):
-                    found.add((start - origin, end - origin))
+                        and 0 <= start - origin < end - origin <= len(text)
+                        and text[start - origin:end - origin] == quote):
+                    loc = (start - origin, end - origin)
+            else:
+                offset = text.find(quote)
+                if offset >= 0:
+                    loc = (offset, offset + len(quote))
+            if loc is None:
                 continue
-            offset = event["text"].find(quote)
-            if offset >= 0:
-                found.add((offset, offset + len(quote)))
+            if not check_assertion or assertion_supported(text, text[loc[0]:loc[1]], start=loc[0], end=loc[1]):
+                found.add(loc)
+            else:
+                if full_supported is None:
+                    full_supported = assertion_supported(text, text, start=0, end=len(text))
+                if full_supported:
+                    found.add((0, len(text)))
         return [list(span) for span in sorted(found)]
 
     semantics = metadata.get("semantics") or {}
@@ -137,7 +149,7 @@ def _extraction_hint(hit: Hit, event: dict) -> dict:
             if member.get("identity"):
                 item["identity"] = member["identity"]
             members.append(item)
-    locations = spans(metadata.get("evidence", []))
+    locations = spans(metadata.get("evidence", []), check_assertion=semantics.get("cardinality") != "many")
     if not locations and not members:
         return {}
     hint = {"subject": metadata["subject"], "predicate": metadata["predicate"]}
@@ -288,13 +300,14 @@ class _ReadingCandidate:
     rank: int
     upstream_rank: int
     variant: str = "context"
+    key: tuple = ()
 
-    @property
-    def key(self):
-        return (self.parent_id, self.variant, tuple(
-            (str(event.get("turn_id", "")), event.get("event_index", -1),
-             event.get("start", -1), event.get("end", -1))
-            for event in self.hit.metadata.get("source_events", [])))
+    def __post_init__(self):
+        if not self.key:
+            self.key = (self.parent_id, self.variant, tuple(
+                (str(event.get("turn_id", "")), event.get("event_index", -1),
+                 event.get("start", -1), event.get("end", -1))
+                for event in self.hit.metadata.get("source_events", [])))
 
 
 def _reading_support(candidates, query, plan):
@@ -331,7 +344,15 @@ def _reading_support(candidates, query, plan):
     for output in outputs:
         # Invalid/absent contracts already fall back to the original query in
         # runtime; direct callers get the same conservative locating fallback.
-        text = output.question_span if output.question_span and output.question_span in query else query
+        # A single-output question_span can be an anaphoric follow-up sentence
+        # ("Where was that event held at?"); retain the full query so earlier
+        # modifiers and antecedents remain visible to soft locating scores.
+        if len(outputs) == 1:
+            text = query
+        elif output.question_span and output.question_span in query:
+            text = " ".join(part for part in (output.question_span, output.relation, output.qualifier) if part)
+        else:
+            text = query
         scores = _span_scores(text, unique, member_positions=_list_member_positions(query, plan),
                               quantity_terms=_quantity_terms(query, plan))
         maximum = max(scores, default=0)
@@ -353,6 +374,24 @@ def _reading_support(candidates, query, plan):
                     # eligibility: direct A-before-B statements still compete.
                     score *= (1.0 if time_visible[candidate.key] else 0.5)
                 features[candidate.key][key] = score
+        operands = list(dict.fromkeys(value.strip() for value in output.operand_spans
+                                     if value.strip() in query and terms(value)))
+        # A shared subject does not make two explicitly requested events the
+        # same information need. Keep their locating signals separate, without
+        # requiring exact phrase matches or excluding any competing evidence.
+        if len(operands) >= 2:
+            for operand in operands:
+                key = (output.output_id, "operand", operand)
+                names.append(key)
+                operand_scores = _span_scores(operand, unique)
+                operand_max = max(operand_scores, default=0)
+                normalized = dict(zip(unique, [s / operand_max if operand_max else 0
+                                               for s in operand_scores]))
+                for candidate, document in zip(candidates, documents):
+                    score = normalized[document]
+                    if output.output_id in temporal_outputs:
+                        score *= 1.0 if time_visible[candidate.key] else 0.5
+                    features[candidate.key][key] = score
         for kind, getter in (("member", _request_units), ("field", _request_relation_units)):
             values = {c.key: {unit for unit in getter(c.hit, plan) if unit[0] == output.output_id}
                       for c in candidates}
@@ -367,20 +406,40 @@ def _reading_support(candidates, query, plan):
 
 
 def _query_rank_utility(candidate):
-    """Keep query retrieval relevance after lexical coverage has saturated.
+    """Keep cross-modality retrieval consensus after lexical coverage has saturated.
 
-    Entity expansion and directory positions are not query relevance ranks.
-    Repeated channels cannot add utility; use the best direct-query view once.
+    Sum harmonic reciprocal ranks (1 / rank) across independent modalities
+    (semantic, lexical/indexed_sweep, symbolic) so multi-view consensus beats
+    single-channel lexical noise without flattening top-rank priority.
+    Entity expansion hops are not direct query relevance ranks. A pure
+    question-only source stays eligible as context but ranks below
+    comparable asserted evidence.
     """
     channels = candidate.hit.metadata.get("retrieval_channel_ranks") or {}
-    direct = [value for name, value in channels.items()
-              if name.rsplit(".", 1)[-1] in {"semantic", "lexical"}
-              and type(value) is int and value > 0]
-    if direct:
-        return 1.0 / min(direct)
-    if channels and all(name.rsplit(".", 1)[-1] in {"entity_link", "indexed_sweep"} for name in channels):
-        return 0.0
-    return 1.0 / max(1, candidate.upstream_rank)
+    modality_best: dict[str, int] = {}
+    for name, value in channels.items():
+        if type(value) is not int or value <= 0:
+            continue
+        view = name.rsplit(".", 1)[-1]
+        if view in {"semantic", "symbolic"}:
+            modality = view
+        elif view in {"lexical", "indexed_sweep"}:
+            modality = "lexical"
+        else:
+            continue
+        prev = modality_best.get(modality)
+        if prev is None or value < prev:
+            modality_best[modality] = value
+    if modality_best:
+        utility = sum(1.0 / (8.0 + rank) for rank in modality_best.values())
+    elif channels and all(name.rsplit(".", 1)[-1] == "entity_link" for name in channels):
+        utility = 0.0
+    else:
+        utility = 1.0 / (8.0 + max(1, candidate.upstream_rank))
+    events = candidate.hit.metadata.get("source_events") or []
+    if events and all(event.get("is_question", False) for event in events):
+        utility *= 0.25
+    return utility
 
 
 def _coverage_value(candidates, features, weights):
@@ -408,7 +467,12 @@ def close_evidence_bundles(sources, turns, *, session_id, blocked_events, budget
                        *(plan.semantic_queries if plan else []), *(plan.keywords if plan else [])]).strip()
     requested_ordinals = (_list_member_positions(query, plan) if member_positions is None
                           else member_positions)
-    preserve_lists = bool(plan and plan.query_type == "set" and not requested_ordinals)
+    contract_set = bool(
+        plan and plan.answer_contract
+        and any(output.operator == "set" for output in plan.answer_contract.outputs)
+    )
+    is_set_query = bool(plan and (plan.query_type == "set" or contract_set))
+    preserve_lists = bool(plan and is_set_query and not requested_ordinals)
 
     def unit_cost(hit):
         return _cost(hit) if source_cost is None else source_cost(hit, source_id)
@@ -488,14 +552,24 @@ def close_evidence_bundles(sources, turns, *, session_id, blocked_events, budget
                 if heading and any(left <= heading[0] < heading[1] <= right for left, right in ranges):
                     records.insert(0, _source_event(turn, index, original[heading[0]:heading[1]],
                                                     heading[0], assistant_focus(query)))
-            probe = hit.model_copy(deep=True)
-            probe.metadata["source_events"] = records
-            if fallback and not any(record["start"] <= fallback["start"] < fallback["end"] <= record["end"]
-                                    for record in records):
-                probe.metadata["source_events"] = [fallback, *records]
-            if (probe.metadata.get("origin") == "raw_fallback"
-                    or probe.metadata.get("source_support_status") == "authorized_session_quote"):
-                probe.content = records[0]["text"]
+            probe_events = (
+                [fallback, *records]
+                if fallback and not any(
+                    record["start"] <= fallback["start"] < fallback["end"] <= record["end"]
+                    for record in records
+                )
+                else records
+            )
+            probe_content = (
+                records[0]["text"]
+                if (hit.metadata.get("origin") == "raw_fallback"
+                    or hit.metadata.get("source_support_status") == "authorized_session_quote")
+                else hit.content
+            )
+            probe = hit.model_copy(update={
+                "content": probe_content,
+                "metadata": {**hit.metadata, "source_events": probe_events},
+            })
             if unit_cost(probe) <= budget:
                 if any(left <= start < start + len(text) <= right for left, right in oversized_lists):
                     hit.metadata["reading_unit_partial"] = True
@@ -528,8 +602,7 @@ def close_evidence_bundles(sources, turns, *, session_id, blocked_events, budget
             if not any(
                     record["start"] <= anchor["start"] < anchor["end"] <= record["end"]
                     for record in chosen):
-                probe = hit.model_copy(deep=True)
-                probe.metadata["source_events"] = [anchor, *chosen]
+                probe = hit.model_copy(update={"metadata": {**hit.metadata, "source_events": [anchor, *chosen]}})
                 chosen = [anchor, *chosen] if unit_cost(probe) <= budget else [anchor]
             records.extend(chosen)
             if not include_neighbors or key in blocked_events or key not in positions:
@@ -588,8 +661,12 @@ def close_evidence_bundles(sources, turns, *, session_id, blocked_events, budget
                                          member_positions=requested_ordinals)
                 neighbor_records = neighbors[max(range(len(neighbors)),
                     key=lambda i: (neighbors[i][0], relevance[i]))][1]
-                probe = hit.model_copy(deep=True)
-                probe.metadata["source_events"] = _coalesce_source_events([*records, *neighbor_records], by_id, query)
+                probe = hit.model_copy(update={
+                    "metadata": {
+                        **hit.metadata,
+                        "source_events": _coalesce_source_events([*records, *neighbor_records], by_id, query),
+                    }
+                })
                 if unit_cost(probe) <= budget:
                     records.extend(neighbor_records)
         hit.metadata["source_events"] = _coalesce_source_events(records, by_id, query)
@@ -850,9 +927,18 @@ def _missing(hits: list[Hit], required: list[str]) -> list[str]:
 
 
 _ASSISTANT_FOCUS_RE = re.compile(
-    r"\b(?:assistant|you\s+(?:say|said|recommend|suggest|mention|tell|told|advise|propose|think)"
-    r"|your\s+(?:recommendation|suggestion|advice|answer|response))\b"
-    r"|助手|你(?:之前|以前|刚才|上次|刚刚)?\s*(?:说|建议|推荐|提到)",
+    r"\b(?:did|have|had)\s+(?:you|the\s+assistant)\s+(?:ever\s+|previously\s+)?"
+    r"(?:say|said|recommend(?:ed)?|suggest(?:ed)?|mention(?:ed)?|tell|told|advise[ds]?|propose[ds]?|give|given)\b"
+    r"|\b(?:you|(?:the\s+)?assistant)\s+(?:(?:previously|earlier|once)\s+)?"
+    r"(?:said|recommended|suggested|mentioned|told|advised|proposed)\b"
+    r"|\b(?:your|the\s+assistant['’]s)\s+(?:previous|earlier|last|original)\s+"
+    r"(?:recommendations?|suggestions?|advice|answers?|responses?)\b"
+    r"|\b(?:was|were)\s+(?:your|the\s+assistant['’]s)\s+"
+    r"(?:recommendations?|suggestions?|advice|answers?|responses?)\b"
+    r"|\bremember\s+(?:your|the\s+assistant['’]s)\s+"
+    r"(?:recommendations?|suggestions?|advice|answers?|responses?)\b"
+    r"|(?:你|助手)(?:之前|以前|刚才|上次|刚刚)\s*(?:说|建议|推荐|提到)"
+    r"|(?:你|助手)\s*(?:说|建议|推荐|提到)过",
     re.IGNORECASE,
 )
 
@@ -1270,7 +1356,21 @@ def ground_evidence(
             ):
                 source_events.append(record)
         # Bound evidence bundles without pretending omitted spans are verified.
-        source_events = source_events[:3]
+        # Collection memories with explicit members retain their member spans
+        # (bounded at 12) when the query requests a set or count, instead of
+        # clipping after the third item or bloating non-collection queries.
+        semantics = item.metadata.get("semantics") or {}
+        wants_collection = (
+            plan.query_type in {"set", "count"}
+            or bool(
+                plan.answer_contract
+                and any(o.operator in {"set", "count"} for o in plan.answer_contract.outputs)
+            )
+        )
+        span_cap = (min(12, max(3, len(semantics.get("members") or []) + 1))
+                    if wants_collection and semantics.get("cardinality") == "many" and semantics.get("members")
+                    else 3)
+        source_events = source_events[:span_cap]
         if authorized_quote and source_events:
             item.content = source_events[0]["text"]
         item.metadata["source_events"] = source_events
@@ -1430,15 +1530,14 @@ def ground_evidence(
                           for position, (original, hit) in enumerate(zip(ranked, constructed), 1)]
     # A complete source unit and its adjacent discourse context are alternate
     # representations of one candidate, not extra recall paths or model calls.
-    if plan.answer_contract:
-        compact = close_evidence_bundles([item[3] for item in ranked], list(source_turns.values()),
-            session_id=session_id, blocked_events=blocked_events, budget=budget, query=query, plan=plan,
-            authorized_quotes=authorized_quotes, source_cost=source_cost, source_id=max_sources,
-            member_positions=member_positions, include_neighbors=False)
-        for candidate, hit in zip(list(reading_candidates), compact):
-            if source_payload(hit) != source_payload(candidate.hit):
-                reading_candidates.append(_ReadingCandidate(hit, candidate.parent_id, candidate.rank,
-                                                            candidate.upstream_rank, "compact"))
+    compact = close_evidence_bundles([item[3] for item in ranked], list(source_turns.values()),
+        session_id=session_id, blocked_events=blocked_events, budget=budget, query=query, plan=plan,
+        authorized_quotes=authorized_quotes, source_cost=source_cost, source_id=max_sources,
+        member_positions=member_positions, include_neighbors=False)
+    for candidate, hit in zip(list(reading_candidates), compact):
+        if source_payload(hit) != source_payload(candidate.hit):
+            reading_candidates.append(_ReadingCandidate(hit, candidate.parent_id, candidate.rank,
+                                                        candidate.upstream_rank, "compact"))
     # Identical retrieval views have one candidate identity and one receipt.
     unique_candidates = {}
     for candidate in reading_candidates:
@@ -1459,36 +1558,78 @@ def ground_evidence(
     decisions = []
     pending = list(reading_candidates)
     costs = {}
+    primary_already_visible: set[str] = set()
+    base_rank_utility = {c.key: _query_rank_utility(c) for c in reading_candidates}
+    digit_only_cost = source_cost is None or bool(getattr(source_cost, "_id_digit_cost", False))
 
     def cost(candidate, source_id):
-        key = candidate.key, source_id
+        if source_cost is None:
+            key = candidate.key
+        elif digit_only_cost:
+            key = (candidate.key, len(str(source_id)))
+        else:
+            key = (candidate.key, source_id)
         if key not in costs:
             costs[key] = (_cost(candidate.hit) if source_cost is None
                           else source_cost(candidate.hit, source_id))
         return costs[key]
 
+    marginal_cache: dict[tuple, float] = {}
+
     def marginal(candidate):
-        return sum(weight * max(0.0, value - covered.get(key, 0.0))
-                   for key, value in features[candidate.key].items()
-                   if (weight := weights.get(key, 0.0)))
+        cached = marginal_cache.get(candidate.key)
+        if cached is not None:
+            return cached
+        value = sum(weight * max(0.0, val - covered.get(key, 0.0))
+                    for key, val in features[candidate.key].items()
+                    if (weight := weights.get(key, 0.0)))
+        marginal_cache[candidate.key] = value
+        return value
+
+    def rank_priority(candidate, next_id):
+        utility = base_rank_utility[candidate.key]
+        if candidate.variant == "context" and candidate.parent_id in primary_already_visible:
+            # Primary evidence is already visible; read unseen primary evidence
+            # before re-emitting the same primary span solely for a neighbor.
+            utility *= 0.25
+        return utility / math.log2(max(2, cost(candidate, next_id)))
+
+    # When the full context-expanded candidate set overflows the serialized
+    # budget and there are no contract locating weights to trade off context
+    # against breadth, read primary (compact) units first so adjacent-turn
+    # padding on top hits does not starve unseen primary hits.
+    context_overflow = (
+        not weights
+        and sum(
+            cost(c, i)
+            for i, c in enumerate((x for x in reading_candidates if x.variant == "context"), 1)
+            if i <= max_sources
+        ) > budget
+    )
+    preferred_variant = "compact" if context_overflow else "context"
 
     while pending:
         # Once request signals saturate, the same selector falls back to the
-        # original cross-view rank. Unknown/paraphrased evidence stays eligible.
+        # original cross-view rank with logarithmic cost damping: compact forms
+        # still win ties for the same rank, while short low-rank snippets cannot
+        # demote rich top-ranked memories.
+        next_id = len(selected) + 1
         candidate = min(pending, key=lambda c: (
-            -marginal(c) / max(1, cost(c, len(selected) + 1)),
-            -_query_rank_utility(c) / max(1, cost(c, len(selected) + 1)) if weights else 0,
-            c.rank, c.variant != "context", c.key))
+            -marginal(c) / max(1, cost(c, next_id)),
+            -rank_priority(c, next_id) if weights else -base_rank_utility[c.key],
+            c.rank, c.variant != preferred_variant, c.key))
         pending.remove(candidate)
         hit = candidate.hit
         records = hit.metadata.get("source_events", [])
-        entry_cost = cost(candidate, len(selected) + 1)
+        entry_cost = cost(candidate, next_id)
         gain = marginal(candidate)
         reason = None
         if any(c.parent_id == candidate.parent_id for c in selected_candidates):
             reason = "alternate_reading_unit"
         elif records and _records_already_visible(records, selected, source_turns):
             reason = "source_intervals_already_visible"
+            if candidate.variant == "compact":
+                primary_already_visible.add(candidate.parent_id)
         elif len(selected) >= max_sources:
             reason = "source_limit"
         elif used + entry_cost > budget:
@@ -1497,8 +1638,14 @@ def ground_evidence(
             selected_candidates.append(candidate)
             selected.append(hit)
             used += entry_cost
+            covered_changed = False
             for key, value in features[candidate.key].items():
-                covered[key] = max(covered.get(key, 0.0), value)
+                prev = covered.get(key, 0.0)
+                if value > prev:
+                    covered[key] = value
+                    covered_changed = True
+            if covered_changed:
+                marginal_cache.clear()
         decisions.append({"candidate_id": hit.chunk_id, "parent_id": candidate.parent_id,
                           "variant": candidate.variant, "rank": candidate.rank,
                           "upstream_rank": candidate.upstream_rank,
@@ -1510,8 +1657,10 @@ def ground_evidence(
     # must improve the same set objective, preserve source permissions, and
     # re-cost every entry at its final ID; it never triggers another retrieval.
     current_value = _coverage_value(selected_candidates, features, weights)
-    current_relevance = sum(_query_rank_utility(c) / max(1, cost(c, i))
-                            for i, c in enumerate(selected_candidates, 1)) if weights else 0.0
+    current_relevance = sum(
+        _query_rank_utility(c) / math.log2(max(2, cost(c, i)))
+        for i, c in enumerate(selected_candidates, 1)
+    ) if weights else 0.0
     accepted_keys = {c.key for c in selected_candidates}
     rejected = [c for c in reading_candidates if c.key not in accepted_keys]
     best = None
@@ -1538,8 +1687,10 @@ def ground_evidence(
             if len({c.parent_id for c in proposal}) != len(proposal):
                 continue
             value = _coverage_value(proposal, features, weights)
-            relevance = sum(_query_rank_utility(c) / max(1, cost(c, i))
-                            for i, c in enumerate(proposal, 1)) if weights else 0.0
+            relevance = sum(
+                _query_rank_utility(c) / math.log2(max(2, cost(c, i)))
+                for i, c in enumerate(proposal, 1)
+            ) if weights else 0.0
             if value < current_value - 1e-12 or (abs(value-current_value) <= 1e-12
                                                  and relevance <= current_relevance + 1e-12):
                 continue

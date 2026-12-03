@@ -1,4 +1,4 @@
-"""Optional list-position semantics must not perturb unrelated model requests."""
+"""List-position isolation against the approved semantic-operand planner baseline."""
 import asyncio
 import hashlib
 import json
@@ -11,28 +11,32 @@ from agent_memory.prompt_codec import synthesis_request_payload
 from agent_memory.providers import CallableModel
 
 CONTEXT = {"relation_catalog": [["person", "first draft", "one", None]], "query_time": "2025-02-10"}
-# Captured with the actual pre-member_positions provider, using the same local
-# scripted callback, context and output language. These are request bytes, not
-# model predictions or benchmark answers; changing a shared prompt is visible.
-PRE_POSITION_PROMPTS = [
+# Approved 2026-12-01 planner baseline: the optional operand_spans schema and
+# its two locating-hint instructions are intentional shared-prompt changes.
+# Isolated ScriptedChat captures verified that removing exactly those additions
+# reproduces interfaces_v3 bytes for all four questions. Audit evidence lives in
+# reports/gemini_followup_20261201/planner_request_audit/. These hashes pin the
+# new planner baseline; nonordinal member_positions isolation remains required.
+CURRENT_PLANNER_PROMPTS = [
     ("How many days passed between the workshop and the exhibition?",
-     "174c008f7c897fd90bc99ac1ab001b91d618d044be1809902c2201ae129dfce6"),
+     "3fb35ab9d1d7c98357d86f6d57d3d6f765cea39932e6a8c65030489383779fe0"),
     ("Which coastal dish did you recommend if fresh fruit was available?",
-     "669f816591c80829d1db5370dd8ce1173c09c6810670e0a4a325f40369f92885"),
+     "f2c3a24469f246b927ff04b98bd22d159a836a7fcb8a466721513b049e4eb757"),
     ("What exercise would fit my preference for short outdoor sessions?",
-     "624ab4f020b9bf2c56b91128489b68202ca0d40df365d190dc552e523a7e06ad"),
+     "ef46c35b6f2cb6d927be634b898340b69524ea066ec70f71f04b862219ea3c0f"),
     ("Where does Mira live?",
-     "d43326ff1ff0d0e22e7c06abda33f0373980671cc6b732c0114e52ca34c04a54"),
+     "4adc5ede244c5c75f47db67eb110bc8538ec8a36578f384d2a7b7e8ed5517dc1"),
 ]
 
 
-@pytest.mark.parametrize("question,expected_sha256", PRE_POSITION_PROMPTS)
-def test_nonordinal_planner_request_is_byte_identical_to_original(question, expected_sha256):
+@pytest.mark.parametrize("question,expected_sha256", CURRENT_PLANNER_PROMPTS)
+def test_nonordinal_planner_request_matches_approved_operand_baseline(question, expected_sha256):
     chat = ScriptedChat({"route": "both"})
     asyncio.run(CallableModel(chat, output_language="en").plan(question, CONTEXT))
     assert len(chat.prompts) == 1
     prompt = chat.prompts[0]
     assert "member_positions" not in prompt
+    assert '"operand_spans"' in prompt
     # The catalog contains 'first'; only the original query enables the field.
     assert "first draft" in prompt
     assert hashlib.sha256(prompt.encode()).hexdigest() == expected_sha256
@@ -53,7 +57,7 @@ def test_literal_ordinal_keeps_semantic_binding_in_the_same_planner_call(ordinal
 
 def test_empty_member_positions_are_omitted_only_from_reader_payload():
     question = "Where does Mira live?"
-    contract = AnswerContract(outputs=[AnswerOutput(output_id="city", question_span=question)])
+    contract = AnswerContract(outputs=[AnswerOutput(output_id="city", question_span=question, operator="set")])
     encoded = synthesis_request_payload(contract)
     assert "member_positions" not in encoded["outputs"][0]
     assert contract.outputs[0].model_dump()["member_positions"] == []

@@ -5,6 +5,7 @@ import json
 
 from .metrics import CallMetrics
 from .models import ExtractionWindow, ReferenceFact, Scope, StatePatch
+from .providers import ExtractionSchemaError
 from .ports import ModelNotConfigured
 from .retrieval import _terms, estimate_tokens
 
@@ -13,9 +14,10 @@ class ShortTermMemory:
     def __init__(self, store, settings, model=None, metrics: CallMetrics | None = None):
         self.store, self.settings, self.model, self.metrics = store, settings, model, metrics
 
-    async def window(self, scope: Scope, session_id: str) -> ExtractionWindow:
+    async def window(self, scope: Scope, session_id: str, *, end_sequence: int | None = None) -> ExtractionWindow:
         session, turns = await asyncio.to_thread(self.store.session_snapshot, scope, session_id)
-        pending = [t for t in turns if t.sequence > session.processed_sequence]
+        pending = [t for t in turns if t.sequence > session.processed_sequence
+                   and (end_sequence is None or t.sequence <= end_sequence)]
         new_turns = []
         # Prompt/schema overhead is intentionally reserved; count is a conservative estimate.
         budget = self.settings.window_token_limit - estimate_tokens(session.model_dump_json()) - 1000
@@ -110,6 +112,29 @@ class ShortTermMemory:
             return {"status": "idle", "processed_sequence": window.session.processed_sequence, "memories": []}
         if self.model is None:
             raise ModelNotConfigured("Configure a model before extracting; pending turns are preserved")
+        try:
+            return await self._extract_window(scope, window)
+        except ExtractionSchemaError:
+            if len(window.new_turns) < 2:
+                raise
+            # One bounded split, in order, under the caller's existing session
+            # lock. Each half uses current state and the normal transaction.
+            middle = len(window.new_turns) // 2
+            ends = (window.new_turns[middle - 1].sequence, window.new_turns[-1].sequence)
+            parts = []
+            for end in ends:
+                smaller = await self.window(scope, session_id, end_sequence=end)
+                if not smaller.new_turns:
+                    raise RuntimeError("Failed-window recovery lost its pending prefix")
+                parts.append(await self._extract_window(scope, smaller))
+                if parts[-1]["processed_sequence"] != end:
+                    raise RuntimeError("Failed-window recovery did not complete its bounded prefix")
+            return {**parts[-1],
+                    "candidate_count": sum(part["candidate_count"] for part in parts),
+                    "memories": [memory for part in parts for memory in part["memories"]],
+                    "recovery": {"kind": "single_window_split", "ends": list(ends)}}
+
+    async def _extract_window(self, scope: Scope, window: ExtractionWindow):
         async with asyncio.timeout(self.settings.model_timeout):
             if self.metrics:
                 self.metrics.record("extract")

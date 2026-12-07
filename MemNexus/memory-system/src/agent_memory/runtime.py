@@ -818,6 +818,8 @@ class MemoryRuntime:
                             requested_topic = set().union(*(_retrieval_terms(entity)
                                 for entity in retrieved.plan.query_entities)) if retrieved.plan.query_entities else set()
                             hit.metadata["retrieval_hint"] = " ".join(sorted(requested_topic & topic_words))
+                            if anchor.semantics.cardinality == "many" and len(anchor.semantics.members) >= 3:
+                                hit.metadata["collection_span_cap"] = min(12, len(anchor.semantics.members) + 1)
                             hit.metadata.update(source_support_status="authorized_session_quote", evidence=refs)
                             hit.content = refs[0]["quote"]
                         safe_hits.append(hit)

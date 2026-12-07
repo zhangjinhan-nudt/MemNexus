@@ -63,7 +63,7 @@ def test_reversed_input_order_retains_negative_difference():
 def test_nonintegral_week_difference_does_not_round_to_an_exact_week():
     sources = [source("The first event happened on 2030-07-01."),
                source("The second event happened on 2030-07-10.")]
-    assert execute(table(sources, unit="weeks"), sources) == "9 days"
+    assert execute(table(sources, unit="weeks"), sources) == "1 week and 2 days"
 
 
 def test_month_precision_produces_a_duration_range_instead_of_a_fabricated_day():

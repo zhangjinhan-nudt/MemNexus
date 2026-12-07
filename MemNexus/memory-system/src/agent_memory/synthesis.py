@@ -673,10 +673,17 @@ def validate_table(
                             f"Value {slot_index}.{value_index} input {bound.identity!r} ({cited}): "
                             "Each bound input needs an assertion, not only a question"
                         )
+                if id(item) not in computed_temporal and not item.unit.strip():
+                    raw_computed = _computed_value(item, sources, as_of)
+                    inferred_unit = _inferred_omitted_scalar_unit(item, raw_computed, slot.target)
+                    if inferred_unit:
+                        item.unit = inferred_unit
                 computed = (computed_temporal[id(item)] if id(item) in computed_temporal
                             else _computed_value(item, sources, as_of))
                 if mismatch := _operation_value_mismatch(item, computed, target=slot.target):
                     raise ValueError(mismatch)
+                if count_conflict := _count_amount_conflict_error(item):
+                    raise ValueError(count_conflict)
                 if (item.operation in _TEMPORAL_OPERATIONS
                         and item._declared_temporal_value is None):
                     item._declared_temporal_value = item.value
@@ -809,6 +816,55 @@ def _scalar_request_suffix(item: SupportedValue, computed: str, target: str) -> 
     return suffix if suffix.startswith("/") else " " + suffix
 
 
+def _inferred_omitted_scalar_unit(item: SupportedValue, computed_number: str, target: str) -> str:
+    """Recover an omitted scalar unit only when number, question and quotes all agree.
+
+    This never converts units, relaxes numeric mismatches, or accepts an ungrounded
+    label when neither the request nor the cited source quotes state that unit.
+    """
+    if item.operation not in {"count", "sum"} or item.unit.strip() or not item.value.strip() or not target.strip():
+        return ""
+    match = re.fullmatch(
+        r"([+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s+([A-Za-z]+)",
+        item.value.strip(),
+        re.IGNORECASE,
+    )
+    if match is None:
+        return ""
+    number_text, candidate = match.group(1), match.group(2)
+    if Decimal(number_text.replace(",", "")) != Decimal(computed_number):
+        return ""
+    singular = candidate.casefold().removesuffix("s")
+    if singular not in _REGULAR_SCALAR_UNITS:
+        return ""
+    forms = _unit_forms(candidate)
+    if not any(_label_present(form, target) for form in forms):
+        return ""
+    quotes = [ref.quote for ref in [*item.supports, *(s for b in item.inputs for s in b.supports)]]
+    if not any(_label_present(form, quote) for form in forms for quote in quotes):
+        return ""
+    return candidate
+
+
+def _count_amount_conflict_error(item: SupportedValue) -> str | None:
+    """Count assigns cardinality 1 per distinct identity; multi-input non-unit amounts conflict."""
+    if item.operation != "count" or len(item.inputs) < 2:
+        return None
+    non_unit = [
+        f"{bound.identity!r}={bound.amount!r}"
+        for bound in item.inputs
+        if bound.amount is not None and Decimal(bound.amount) != Decimal(1)
+    ]
+    if not non_unit:
+        return None
+    return (
+        "Declared operation='count' counts each distinct input identity as 1, ignoring non-unit "
+        f"input amounts ({', '.join(non_unit)}). If the question asks for the total quantity across "
+        "those inputs, change operation to 'sum' (setting amount='1' on any single-item input); "
+        "if it asks how many distinct groups or records exist, omit non-unit amount fields."
+    )
+
+
 def _operation_value_mismatch(item: SupportedValue, computed: str, *, target: str = "") -> str | None:
     """One scalar owner; a separately declared unit need not be repeated in value."""
     if item.operation in _TEMPORAL_OPERATIONS:
@@ -874,19 +930,48 @@ def validation_feedback(
             except ValueError as exc:
                 if not any(str(exc) in error for error in errors):
                     errors.append(str(exc))
+                if (item.operation in {"count", "sum"} and not item.unit.strip()
+                        and item.value.strip() and not re.fullmatch(
+                            r"[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?",
+                            item.value.strip(), re.IGNORECASE)):
+                    unit_hint = (
+                        "Declared count/sum value includes unit or descriptive text while unit is empty; "
+                        "set unit explicitly (leaving value empty for exact computation) or use operation=none."
+                    )
+                    if unit_hint not in errors:
+                        errors.append(unit_hint)
                 if item.operation in _TEMPORAL_OPERATIONS and sources is not None:
                     for index, bound in enumerate(item.inputs, 1):
                         try:
-                            _bound_time_interval(bound, sources)
+                            _bound_time_interval(bound, sources, input_index=index)
+                        except _UnparsedTimeReference as binding:
+                            detail = (
+                                f"{binding}. The source event exists, but supplies no parsed time references; "
+                                "if it supports an ordinary or qualified answer, remove the unavailable time_ref "
+                                "and use operation=none with that answer in value."
+                            )
+                            if str(binding) not in str(exc) and str(binding) not in primary:
+                                message = f"{slot.target}, input {index}: {detail}"
+                                if message not in errors:
+                                    errors.append(message)
                         except ValueError as binding:
                             if str(binding) not in str(exc) and str(binding) not in primary:
                                 message = f"{slot.target}, input {index}: {binding}"
                                 if message not in errors:
                                     errors.append(message)
                 continue
+            if item.operation in {"count", "sum"} and not item.unit.strip():
+                if _inferred_omitted_scalar_unit(item, computed.partition(" ")[0], slot.target):
+                    if count_conflict := _count_amount_conflict_error(item):
+                        if count_conflict not in errors:
+                            errors.append(count_conflict)
+                    continue
             mismatch = _operation_value_mismatch(item, computed, target=slot.target)
             if mismatch and mismatch not in errors:
                 errors.append(mismatch)
+            if count_conflict := _count_amount_conflict_error(item):
+                if count_conflict not in errors:
+                    errors.append(count_conflict)
     return "\n".join(errors)
 
 
@@ -908,7 +993,13 @@ class _UnexecutableTimeAnnotation(ValueError):
 
 
 
-def _bound_time_interval(bound: BoundInput, sources: list[Hit]) -> tuple[date, date]:
+def _bound_time_interval(
+    bound: BoundInput,
+    sources: list[Hit],
+    *,
+    input_index: int | None = None,
+    shared_ref: bool = False,
+) -> tuple[date, date]:
     """Resolve exactly the selected source mention; never infer an event date."""
     selection = bound.time_ref
     if selection is None:
@@ -937,14 +1028,36 @@ def _bound_time_interval(bound: BoundInput, sources: list[Hit]) -> tuple[date, d
         for support in bound.supports
     )
     if _assertion_grade(event) == "none" or not cited_time:
+        label = (f" for input {input_index} ({bound.identity!r})"
+                 if input_index is not None else f" for input {bound.identity!r}")
+        cited = ", ".join(repr(s.quote) for s in bound.supports) or "none"
+        extra = ""
+        if reference.start is None or reference.end_exclusive is None:
+            extra += (
+                " Note: this selected reference is approximate and has no bounded interval, so even with "
+                "a full quote it cannot execute; use operation=none with an explicit value and valid quotes."
+            )
+        if shared_ref:
+            extra += (
+                " Both temporal inputs point to this exact same time_ref; if the second event's own time "
+                "phrase has no separate entry in time_references, remove time_ref and use operation=none "
+                "with the supported answer in value."
+            )
+        else:
+            extra += (
+                " If this input's own time expression has no entry in time_references and the selected "
+                "reference belongs to a different clause/event, remove time_ref and use operation=none "
+                "with the supported answer in value."
+            )
         raise _InvalidTemporalBinding(
-            "A time_ref needs an assertion quote from the selected source event containing its time expression. "
+            f"A time_ref needs an assertion quote from the selected source event containing its time expression{label}. "
             f"Selected time expression: {reference.expression!r}; source {selection.source_id}, "
-            f"source_event {selection.source_event}, reference {selection.reference}. "
+            f"source_event {selection.source_event}, reference {selection.reference} (current quote: {cited}). "
             "The time mention exists in that source event; a shorter citation is not evidence that the "
             "date is missing. Quote the original context linking the intended event to this date, "
             "including both the event and its time expression. A date in a neighboring clause can "
-            "belong to a different event; do not change an address or event phase just to pass validation.")
+            "belong to a different event; do not change an address or event phase just to pass validation."
+            + extra)
     if reference.start is None or reference.end_exclusive is None:
         raise _UnexecutableTimeAnnotation(
             "This time reference has no bounded interval. Preserve its approximate or conditional meaning "
@@ -981,9 +1094,18 @@ def _computed_time_value(
         )
     intervals = []
     representation_error = None
+    ref_counts: dict[tuple[int, int, int], int] = {}
     for bound in item.inputs:
+        if bound.time_ref is not None:
+            addr = (bound.time_ref.source_id, bound.time_ref.source_event, bound.time_ref.reference)
+            ref_counts[addr] = ref_counts.get(addr, 0) + 1
+    for index, bound in enumerate(item.inputs, 1):
+        addr = ((bound.time_ref.source_id, bound.time_ref.source_event, bound.time_ref.reference)
+                if bound.time_ref is not None else None)
         try:
-            intervals.append(_bound_time_interval(bound, sources))
+            intervals.append(_bound_time_interval(
+                bound, sources, input_index=index, shared_ref=bool(addr and ref_counts.get(addr, 0) > 1),
+            ))
         except _UnexecutableTimeAnnotation as error:
             # A missing/approximate first annotation must not hide an invalid
             # concrete address or quote in a later selected operand.
@@ -1040,8 +1162,8 @@ def _computed_time_value(
             result = ("-" if negative else "") + calendar_difference(start, end, unit)
         except ValueError:
             # Keep requested calendar units with an exact remainder instead of
-            # silently replacing months/years with days or rounding them away.
-            if unit in {"months", "years"}:
+            # silently replacing weeks/months/years with days or rounding them away.
+            if unit in {"weeks", "months", "years"}:
                 parts = calendar_difference_parts(start, end, unit)
                 result = f"-({parts})" if negative else parts
     if result is None:

@@ -14,6 +14,9 @@
 当时的 indexed semantics 补传与修改生成 Schema 的集成候选未通过正常规划回归，没有合入。
 这些检查不代表整体语义质量提升或已达到论文验收要求。
 
+2026-12-08 的确定性执行器与证据装包精简优化记录见 [488 题配对验收报告](../../reports/deterministic-refinement-20261207/REPORT.md)。
+该阶段保持 `providers.py` 首答提示词与拒答规则零改动，仅完成五项确定性接口与装包修复：`temporal.py` 非整除周数（`W weeks and D days`）、`evidence_policy.py` 礼貌问句前的陈述型定语从句识别、`synthesis.py` 精确标量单位恢复/时间报错逐操作数定位与 `count` 非 `1` 数量冲突拦截，以及 `runtime.py`/`grounding.py` 的历史多成员清单完整保留与有绑定候选的剩余预算单句退回。全量 1,865 项后端单元测试通过，2,474 题离线门禁确认 407 道原正确 LME-S 题 0/727 引用丢失、1,986 题 LoCoMo 0 证据损失；同端点 488 题配对 `GLM-5` 盲评从 `402/488`（宏平均 `81.81%`）提升至 `409/488`（宏平均 `83.31%`，技术报错 `3 -> 1`，22 道证据包变动题 `2` 胜 `0` 负），单次整体差异的 95% 置信区间仍跨过 0（`[-1.21, +4.30]`）。
+
 - [架构](ARCHITECTURE.md) · [实现框架与模型调用](IMPLEMENTATION_FRAMEWORK.md) · [生命周期机制](docs/LIFECYCLE_MECHANISMS.md)
 - [课程需求](docs/COURSE_REQUIREMENTS.md) · [验证记录](docs/VERIFICATION.md) · [交付入口](../DELIVERY.md)
 - [技术报告](docs/技术报告.md) · [演示脚本](docs/答辩演示脚本.md) · [部署、备份与数据治理](OPERATIONS.md)

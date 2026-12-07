@@ -447,6 +447,24 @@ def _coverage_value(candidates, features, weights):
                for key, weight in weights.items())
 
 
+def _allowed_ranges_fn(by_id, session_id, blocked_events, authorized_quotes):
+    authorized_quotes = authorized_quotes or {}
+
+    def allowed_ranges(turn, index):
+        key = turn.turn_id, index
+        if turn.session_id == session_id and key not in blocked_events:
+            return [(0, len(turn.events[index].content))]
+        intervals = []
+        for value in authorized_quotes.get(key, ()):
+            ref = ({"turn_id": key[0], "event_index": key[1], "quote": value}
+                   if isinstance(value, str) else value)
+            if isinstance(ref, dict) and (ref.get("turn_id"), ref.get("event_index")) == key:
+                intervals.extend(_reference_intervals(ref, by_id))
+        return sorted(set(intervals))
+
+    return allowed_ranges
+
+
 def close_evidence_bundles(sources, turns, *, session_id, blocked_events, budget,
                            query="", plan=None, authorized_quotes=None,
                            source_cost: Callable[[Hit, int], int] | None = None, source_id: int = 1,
@@ -477,17 +495,14 @@ def close_evidence_bundles(sources, turns, *, session_id, blocked_events, budget
     def unit_cost(hit):
         return _cost(hit) if source_cost is None else source_cost(hit, source_id)
 
-    def allowed_ranges(turn, index):
-        key = turn.turn_id, index
-        if turn.session_id == session_id and key not in blocked_events:
-            return [(0, len(turn.events[index].content))]
-        intervals = []
-        for value in authorized_quotes.get(key, ()):
-            ref = ({"turn_id": key[0], "event_index": key[1], "quote": value}
-                   if isinstance(value, str) else value)
-            if isinstance(ref, dict) and (ref.get("turn_id"), ref.get("event_index")) == key:
-                intervals.extend(_reference_intervals(ref, by_id))
-        return sorted(set(intervals))
+    allowed_ranges = _allowed_ranges_fn(by_id, session_id, blocked_events, authorized_quotes)
+
+    def coalesce(recs, hit):
+        if hit.metadata.get("coalesce_adjacent_lines") and not hit.metadata.get("reading_unit_partial"):
+            return _coalesce_source_events(
+                recs, by_id, query, allowed_by_event=allowed_ranges, single_newline_only=True,
+            )
+        return _coalesce_source_events(recs, by_id, query)
 
     def records_for(turn, index, ranges, *, fallback=None, require_relevance=True):
         original = turn.events[index].content
@@ -664,12 +679,12 @@ def close_evidence_bundles(sources, turns, *, session_id, blocked_events, budget
                 probe = hit.model_copy(update={
                     "metadata": {
                         **hit.metadata,
-                        "source_events": _coalesce_source_events([*records, *neighbor_records], by_id, query),
+                        "source_events": coalesce([*records, *neighbor_records], hit),
                     }
                 })
                 if unit_cost(probe) <= budget:
                     records.extend(neighbor_records)
-        hit.metadata["source_events"] = _coalesce_source_events(records, by_id, query)
+        hit.metadata["source_events"] = coalesce(records, hit)
         # Raw/archival source excerpts are locating views of the same event;
         # do not serialize an obsolete prefix as a second competing claim.
         if hit.metadata["source_events"] and (hit.metadata.get("origin") == "raw_fallback"
@@ -696,8 +711,9 @@ def _list_heading(text, start):
     return None
 
 
-def _coalesce_source_events(records, source_turns, query):
-    """Merge only overlapping exact source coordinates, not similar content."""
+def _coalesce_source_events(records, source_turns, query, allowed_by_event=None, *,
+                            single_newline_only: bool = False):
+    """Merge overlapping or authorized line-adjacent exact source coordinates."""
     unique = {}
     priorities = {}
     for priority, record in enumerate(records):
@@ -712,19 +728,130 @@ def _coalesce_source_events(records, source_turns, query):
         priorities.setdefault(key, []).append((start, end, priority))
     result = []
     for (turn_id, index), spans in unique.items():
+        turn = source_turns[turn_id]
+        content = turn.events[index].content
+        allowed = None if allowed_by_event is None else allowed_by_event(turn, index)
         intervals = []
         for start, end in sorted(spans):
-            if intervals and start < intervals[-1][1]:
-                intervals[-1] = (intervals[-1][0], max(end, intervals[-1][1]))
-            else:
-                intervals.append((start, end))
-        turn = source_turns[turn_id]
+            if intervals:
+                prev_start, prev_end = intervals[-1]
+                merged_end = max(end, prev_end)
+                gap = content[prev_end:start] if prev_end <= start else ""
+                gap_ok = (not gap.strip()) and (not single_newline_only or gap.count("\n") <= 1)
+                if start < prev_end or (
+                    gap_ok and allowed is not None and _span_covered(allowed, prev_start, merged_end)
+                ):
+                    intervals[-1] = (prev_start, merged_end)
+                    continue
+            intervals.append((start, end))
+        focus = assistant_focus(query)
         for start, end in intervals:
             priority = min(order for left, right, order in priorities[(turn_id, index)]
                            if left < end and start < right)
-            result.append((priority, _source_event(turn, index, turn.events[index].content[start:end], start,
-                                                   assistant_focus(query))))
+            result.append((priority, _source_event(turn, index, content[start:end], start, focus)))
     return [record for _, record in sorted(result, key=lambda pair: pair[0])]
+
+
+def _reclose_anchor_to_remaining_budget(
+    raw_hit: Hit,
+    *,
+    remaining_budget: int,
+    next_id: int,
+    source_turns: dict[str, Turn],
+    allowed_ranges,
+    query: str,
+    plan: QueryPlan,
+    member_positions: set[str],
+    source_cost: Callable[[Hit, int], int] | None,
+) -> tuple[Hit, int] | None:
+    """Close a pre-hydrated memory anchor to its own sentence/list item against remaining budget."""
+    anchors = raw_hit.metadata.get("source_events", [])
+    if not anchors:
+        return None
+    focus = assistant_focus(query)
+    search = " ".join([query, *(plan.required_info if plan else []),
+                       *(plan.semantic_queries if plan else []), *(plan.keywords if plan else [])]).strip()
+    qty_terms = _quantity_terms(query, plan)
+
+    def measure(probe_hit: Hit) -> int:
+        return _cost(probe_hit) if source_cost is None else source_cost(probe_hit, next_id)
+
+    def make_probe(recs: list[dict]) -> Hit | None:
+        merged = _coalesce_source_events(recs, source_turns, query, allowed_by_event=allowed_ranges)
+        if not merged:
+            return None
+        probe = raw_hit.model_copy(deep=True)
+        probe.metadata["source_events"] = merged
+        probe.metadata["reading_unit_partial"] = True
+        probe.content = merged[0]["text"]
+        return probe
+
+    closed_all: list[dict] = []
+    sub_candidates: list[list[dict]] = []
+    for anchor in anchors:
+        tid, idx = anchor.get("turn_id"), anchor.get("event_index")
+        turn = source_turns.get(tid)
+        if turn is None or type(idx) is not int or not 0 <= idx < len(turn.events):
+            continue
+        original = turn.events[idx].content
+        a_start, a_end = anchor["start"], anchor["end"]
+        allowed = allowed_ranges(turn, idx)
+        if not _span_covered(allowed, a_start, a_end):
+            allowed = [(a_start, a_end)]
+        members = _list_member_ranges(original)
+        touched_members = [
+            (m_l, m_r) for m_l, m_r in members
+            if m_l < a_end and m_r > a_start and _span_covered(allowed, m_l, m_r)
+        ]
+        if touched_members:
+            c_left, c_right = touched_members[0][0], touched_members[-1][1]
+            atomic_ranges = touched_members
+        else:
+            sents = source_sentence_spans(original)
+            touched_sents = [s for s in sents if s["start"] < a_end and s["end"] > a_start]
+            if touched_sents and _span_covered(allowed, touched_sents[0]["start"], touched_sents[-1]["end"]):
+                c_left, c_right = touched_sents[0]["start"], touched_sents[-1]["end"]
+                atomic_ranges = [(s["start"], s["end"]) for s in touched_sents
+                                 if _span_covered(allowed, s["start"], s["end"])]
+            else:
+                c_left, c_right = a_start, a_end
+                atomic_ranges = []
+        recs = [_source_event(turn, idx, original[c_left:c_right], c_left, focus)]
+        if _LIST_MEMBER.match(original[c_left:c_right]):
+            heading = _list_heading(original, c_left)
+            if heading and _span_covered(allowed, heading[0], heading[1]):
+                recs.insert(0, _source_event(turn, idx, original[heading[0]:heading[1]], heading[0], focus))
+        closed_all.extend(recs)
+        sub_candidates.append(recs)
+        for p_start, p_end in atomic_ranges:
+            piece = original[p_start:p_end]
+            if not piece.strip() or (p_start == c_left and p_end == c_right):
+                continue
+            child_recs = [_source_event(turn, idx, piece, p_start, focus)]
+            if _LIST_MEMBER.match(piece):
+                heading = _list_heading(original, p_start)
+                if heading and _span_covered(allowed, heading[0], heading[1]):
+                    child_recs.insert(0, _source_event(turn, idx, original[heading[0]:heading[1]], heading[0], focus))
+            sub_candidates.append(child_recs)
+
+    if closed_all:
+        probe_full = make_probe(closed_all)
+        if probe_full is not None:
+            c_full = measure(probe_full)
+            if c_full <= remaining_budget:
+                return probe_full, c_full
+    if not sub_candidates:
+        return None
+    docs = [" ".join(r["text"] for r in grp) for grp in sub_candidates]
+    scores = _span_scores(search, docs, quantity_terms=qty_terms, member_positions=member_positions)
+    for idx_sub in sorted(range(len(sub_candidates)), key=lambda i: (-scores[i], -len(docs[i]), i)):
+        probe_sub = make_probe(sub_candidates[idx_sub])
+        if probe_sub is None:
+            continue
+        c_sub = measure(probe_sub)
+        if c_sub <= remaining_budget:
+            return probe_sub, c_sub
+    return None
 
 
 def _span_covered(spans, start, end):
@@ -1360,6 +1487,7 @@ def ground_evidence(
         # (bounded at 12) when the query requests a set or count, instead of
         # clipping after the third item or bloating non-collection queries.
         semantics = item.metadata.get("semantics") or {}
+        collection_cap = item.metadata.pop("collection_span_cap", 3)
         wants_collection = (
             plan.query_type in {"set", "count"}
             or bool(
@@ -1369,8 +1497,11 @@ def ground_evidence(
         )
         span_cap = (min(12, max(3, len(semantics.get("members") or []) + 1))
                     if wants_collection and semantics.get("cardinality") == "many" and semantics.get("members")
+                    else collection_cap if wants_collection and collection_cap > 3
                     else 3)
         source_events = source_events[:span_cap]
+        if collection_cap > 3 and len(source_events) > 3:
+            item.metadata["coalesce_adjacent_lines"] = True
         if authorized_quote and source_events:
             item.content = source_events[0]["text"]
         item.metadata["source_events"] = source_events
@@ -1517,8 +1648,10 @@ def ground_evidence(
         ranked.append((rank, 0, hit.chunk_id, hit))
     ranked.extend((rank, 1, hit.chunk_id, hit) for rank, (_, hit) in enumerate(candidates, 1))
     ranked.sort(key=lambda item: item[:3])
+    ranked_by_parent = {item[2]: item[3] for item in ranked}
     source_turns = {**resolved_turns, **{turn.turn_id: turn for turn in current_turns},
                     **{turn.turn_id: turn for turn in (context_turns or [])}}
+    allowed_ranges = _allowed_ranges_fn(source_turns, session_id, blocked_events, authorized_quotes)
     constructed = close_evidence_bundles([item[3] for item in ranked], list(source_turns.values()),
         session_id=session_id, blocked_events=blocked_events, budget=budget, query=query, plan=plan,
         authorized_quotes=authorized_quotes,
@@ -1634,6 +1767,52 @@ def ground_evidence(
             reason = "source_limit"
         elif used + entry_cost > budget:
             reason = "serialized_budget"
+            if (
+                (gain > 0 or bool(binding_cache[id(hit)]))
+                and (budget - used) >= 160
+                and candidate.parent_id in ranked_by_parent
+                and not any(
+                    other.parent_id == candidate.parent_id
+                    and used + cost(other, next_id) <= budget
+                    for other in pending
+                )
+            ):
+                reclosed_pair = _reclose_anchor_to_remaining_budget(
+                    ranked_by_parent[candidate.parent_id],
+                    remaining_budget=budget - used,
+                    next_id=next_id,
+                    source_turns=source_turns,
+                    allowed_ranges=allowed_ranges,
+                    query=query,
+                    plan=plan,
+                    member_positions=member_positions,
+                    source_cost=source_cost,
+                )
+                if reclosed_pair is not None:
+                    reclosed_hit, _ = reclosed_pair
+                    reclosed_recs = reclosed_hit.metadata.get("source_events", [])
+                    if reclosed_recs and not _records_already_visible(reclosed_recs, selected, source_turns):
+                        new_cand = _ReadingCandidate(
+                            reclosed_hit, candidate.parent_id, candidate.rank,
+                            candidate.upstream_rank, candidate.variant,
+                        )
+                        reading_candidates[reading_candidates.index(candidate)] = new_cand
+                        unit_cache[id(reclosed_hit)] = _request_units(reclosed_hit, plan)
+                        field_cache[id(reclosed_hit)] = _request_relation_units(reclosed_hit, plan)
+                        binding_cache[id(reclosed_hit)] = (
+                            {("member", *u) for u in unit_cache[id(reclosed_hit)]}
+                            or {("field", *r) for r in field_cache[id(reclosed_hit)]}
+                        )
+                        new_feats, _ = _reading_support([new_cand], query, plan)
+                        features[new_cand.key] = new_feats[new_cand.key]
+                        base_rank_utility[new_cand.key] = _query_rank_utility(new_cand)
+                        candidate = new_cand
+                        hit = reclosed_hit
+                        records = reclosed_recs
+                        entry_cost = cost(candidate, next_id)
+                        gain = marginal(candidate)
+                        if used + entry_cost <= budget:
+                            reason = None
         if reason is None:
             selected_candidates.append(candidate)
             selected.append(hit)
@@ -1735,6 +1914,7 @@ def ground_evidence(
     trace.elapsed_ms = (time.perf_counter() - started) * 1000
     for hit in selected:
         hit.metadata.pop("retrieval_hint", None)
+        hit.metadata.pop("coalesce_adjacent_lines", None)
     return GroundedResult(selected, trace)
 
 

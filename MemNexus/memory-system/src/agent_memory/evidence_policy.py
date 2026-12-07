@@ -94,13 +94,28 @@ def _clause_spans_cached(text: str) -> tuple[tuple[int, int], ...]:
                 r"(?:i|you|he|she|it|we|they|there)\b", suffix
             ) and suffix.endswith(('?', '？')))
             head = _QUESTION_HEAD.match(suffix)
-            # After a comma without a question mark, relative pronouns
-            # (which/who/whom/whose/where/when) introduce a declarative
-            # non-restrictive relative clause ("the gym, which is at 6:00 pm."),
-            # not an independent question.
+            # After a comma, relative pronouns (which/who/whom/whose/where/when)
+            # introduce a declarative non-restrictive relative clause ("the gym,
+            # which is at 6:00 pm.", "my friends, who I met last month, and can
+            # you help?"), not an independent question, when the relative clause
+            # itself is declarative rather than interrogative.
+            rel_clause = re.split(r",\s*(?:and|but|yet|so)\b", suffix, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+            rel_body = rel_clause[head.end():].strip() if head else ""
             relative_non_question = bool(
-                head and not suffix.endswith(('?', '？'))
+                head
                 and head.group().lower() in {'who', 'whom', 'whose', 'which', 'where', 'when'}
+                and (
+                    not suffix.endswith(('?', '？'))
+                    or (
+                        not rel_clause.endswith(('?', '？'))
+                        and not _AUX_INVERSION.search(rel_clause)
+                        and (
+                            _DECLARATIVE_START.match(rel_body)
+                            or (head.group().lower() == 'which'
+                                and bool(re.match(_FINITE_PREDICATE, rel_body, re.IGNORECASE)))
+                        )
+                    )
+                )
             )
             question_suffix = bool(head) and not relative_non_question and (
                 suffix.endswith(('?', '？'))
@@ -145,7 +160,7 @@ def _clause_spans(text: str) -> list[tuple[int, int]]:
 
 
 _EMBEDDED_BACKGROUND_INTRO = re.compile(
-    r",\s*(?:(?P<rel>which|where)\s+|(?P<causal>considering|given|since|because|as)\s+(?:that\s+)?)",
+    r",\s*(?:(?P<rel>which|where|who|whom)\s+|(?P<causal>considering|given|since|because|as)\s+(?:that\s+)?)",
     re.IGNORECASE,
 )
 _AUX_INVERSION = re.compile(

@@ -15,7 +15,7 @@
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/Workbench-React_18_+_TS-61DAFB?style=flat&logo=react&logoColor=black" height="20" alt="React + TypeScript"></a>
   <a href="https://www.sqlite.org/"><img src="https://img.shields.io/badge/Storage-SQLite_WAL_+_FTS5-003B57?style=flat&logo=sqlite&logoColor=white" height="20" alt="SQLite WAL"></a>
   <a href="https://github.com/zhangjinhan-nudt/MemNexus"><img src="https://img.shields.io/badge/API-OpenAI_Compatible-412991?style=flat&logo=openai&logoColor=white" height="20" alt="OpenAI Compatible"></a>
-  <a href="#-测试与基准复现"><img src="https://img.shields.io/badge/Tests-1950+_Passed-2EA44F?style=flat" height="20" alt="Tests Passed"></a>
+  <a href="#-测试与基准复现"><img src="https://img.shields.io/badge/Tests-1865+_Backend_Passed-2EA44F?style=flat" height="20" alt="Tests Passed"></a>
 </p>
 
 <p>
@@ -177,6 +177,19 @@ flowchart LR
   当读端降至本地 8B 量化模型时，确定性执行器有效托住小模型心算退化——**MemNexus 宏准确率 `63.26%` (`44/69`)**，高于同权重 SimpleMem 的 `60.35%` (`42/69`)。
 - **诚实边界披露**：在轻量级非思考托管模型（`Qwen3.5-Flash`）上，MemNexus 依然保持 −63%~65% 的调用节省与显著更优的对抗拒答率（LoCoMo 对抗 `86.32% vs 76.46%`、LME 不可答 `23/29 vs 19/29`），但完整原文包与严格结构化交接对极轻量模型带来更高的协议负担，常规题准确率与 SimpleMem 存在小幅差距。完整的跨家族对比与边界审计详见 [`reports/`](reports/README.md)。
 
+### 4. 最新确定性执行与证据装包精简优化（2026-12-08，零首答提示词改动）
+
+在严格保持 `providers.py` 首答提示词**零改动**、仅修补确定性执行器与原文装包边界的前提下，本轮落地了五项可复现机制优化（`1,865` 项后端单测全通过，并在 `488` 题 LME-S + `1,986` 题 LoCoMo 共 `2,474` 题离线回放中通过 `0/727` 原引用丢失门禁）：
+- **时间与指代执行器**：`temporal.py` 补齐非整除周数（`W weeks and D days`），`evidence_policy.py` 识别礼貌问句前的陈述型定语从句（`who/which/where/when`），`synthesis.py` 补全精确标量单位恢复、按操作数定位时间报错以及拦截 `operation="count"` 携带非 `1` 分项数量的结构冲突。
+- **证据装包减法统一**：`runtime.py` + `grounding.py` 为历史多成员清单保留成员数上限并仅在已授权区间内拼合单行紧邻清单项；当带有明确计划绑定的候选在预算尾端超长时，按称谓不断句原则退回其自身原句/列表项（无绑定背景闲聊绝不硬塞）。
+
+> **同端点 488 题配对验收（`deepseek-v4.1-flash`, `temperature=0`, 统一 `GLM-5` 盲评裁判）**：
+> 旧版 `released` `402/488`（宏平均 `81.81%`，技术报错 `3`）→ **新版 `409/488`（宏平均 `83.31%`，`+7` 题 / `+1.50 pp`，95% CI `[-1.21, +4.30]`，技术报错降为 `1`）**，对比同裁判 SimpleMem `408/488`（宏平均 `81.00%`）领先 **`+1` 题 / `+2.31 pp` 宏平均**（95% CI `[-1.98, +6.58]`）。全部 22 道证据包变动题实现 **`2` 胜 `0` 负**，完整实验报告与对比图表见 [`reports/deterministic-refinement-20261207/REPORT.md`](reports/deterministic-refinement-20261207/REPORT.md)。
+
+<p align="center">
+  <img src="reports/deterministic-refinement-20261207/mn_vs_sm_category_comparison.png" alt="MemNexus vs SimpleMem Category Comparison (GLM-5 Judge)" width="92%" />
+</p>
+
 ---
 
 ## 🚀 快速开始
@@ -289,7 +302,7 @@ curl -s -X POST http://127.0.0.1:8088/api/v1/answer \
 ### 运行自动化测试套件
 
 ```bash
-# 后端单元测试与契约回归测试（1,950+ 用例）
+# 后端单元测试与契约回归测试（1,865+ 用例）
 cd MemNexus/memory-system
 pytest
 
@@ -319,7 +332,7 @@ MemNexus/
 │   ├── memory-system/          # 核心 Python 后端（FastAPI + SQLite WAL + 检索/打包/执行引擎）
 │   │   ├── src/agent_memory/   # 核心源码（runtime, retrieval, grounding, synthesis, long_term 等）
 │   │   ├── scripts/            # 本地确定性 Qwen3-Embedding 服务等工具脚本
-│   │   ├── tests/              # 1,950+ 后端单元与机制回归测试
+│   │   ├── tests/              # 1,865+ 后端单元与机制回归测试
 │   │   └── ARCHITECTURE.md     # 详细系统架构与接口契约文档
 │   └── memory-ui/              # React + TypeScript 可视化记忆审计工作台
 ├── baselines/simplemem/        # SimpleMem 固定基线版本与公平评测本地适配说明

@@ -1,0 +1,380 @@
+{
+  "cohort": 488,
+  "abs_n": 29,
+  "methods": {
+    "released": {
+      "count": 402,
+      "micro": 82.38,
+      "macro": 81.81,
+      "abs_correct": 25,
+      "technical_errors": 3,
+      "repairs": 53
+    },
+    "candidate": {
+      "count": 409,
+      "micro": 83.81,
+      "macro": 83.31,
+      "abs_correct": 24,
+      "technical_errors": 1,
+      "repairs": 56
+    },
+    "sm": {
+      "count": 408,
+      "micro": 83.61,
+      "macro": 81.0,
+      "abs_correct": 23,
+      "technical_errors": 0,
+      "repairs": 0
+    }
+  },
+  "by_type": {
+    "multi-session": {
+      "n": 129,
+      "released": 96,
+      "candidate": 98,
+      "sm": 101
+    },
+    "temporal-reasoning": {
+      "n": 131,
+      "released": 104,
+      "candidate": 107,
+      "sm": 111
+    },
+    "knowledge-update": {
+      "n": 77,
+      "released": 71,
+      "candidate": 71,
+      "sm": 69
+    },
+    "single-session-assistant": {
+      "n": 55,
+      "released": 51,
+      "candidate": 52,
+      "sm": 51
+    },
+    "single-session-user": {
+      "n": 66,
+      "released": 63,
+      "candidate": 63,
+      "sm": 62
+    },
+    "single-session-preference": {
+      "n": 30,
+      "released": 17,
+      "candidate": 18,
+      "sm": 14
+    }
+  },
+  "pairs": {
+    "released": {
+      "both": 392,
+      "win": 17,
+      "loss": 10,
+      "neither": 69,
+      "macro_pp": 1.5,
+      "micro_pp": 1.43,
+      "ci95": [
+        -1.21,
+        4.3
+      ]
+    },
+    "sm": {
+      "both": 371,
+      "win": 38,
+      "loss": 37,
+      "neither": 42,
+      "macro_pp": 2.31,
+      "micro_pp": 0.2,
+      "ci95": [
+        -1.98,
+        6.58
+      ]
+    }
+  },
+  "packet_changed_summary": {
+    "both": 19,
+    "win": 2,
+    "loss": 0,
+    "neither": 1
+  },
+  "rel_to_cand_wins": [
+    {
+      "id": "0bc8ad92_S",
+      "category": "temporal-reasoning",
+      "packet_changed": true,
+      "same_a1_prompt": false,
+      "released": "1 month and 8 days ago",
+      "candidate": "5 months and 3 days ago",
+      "gold": "5"
+    },
+    {
+      "id": "1da05512_S",
+      "category": "single-session-preference",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "Buy now if you pick a NAS with enough capacity for all devices and strong security (encryption, acce",
+      "candidate": "Buy now, since you have current storage-capacity issues and want central backup for all devices; pri",
+      "gold": "The user would prefer responses that take into account their current home networ"
+    },
+    {
+      "id": "4f54b7c9_S",
+      "category": "multi-session",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "2 entity",
+      "candidate": "5 entity",
+      "gold": "5"
+    },
+    {
+      "id": "5a7937c8_S",
+      "category": "multi-session",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "3 events",
+      "candidate": "3 days",
+      "gold": "3 days."
+    },
+    {
+      "id": "6ae235be_S",
+      "category": "single-session-assistant",
+      "packet_changed": true,
+      "same_a1_prompt": false,
+      "released": "Atmospheric distillation, Fluid catalytic cracking (FCC)",
+      "candidate": "Atmospheric distillation, Fluid catalytic cracking (FCC), Alkylation, Hydrotreating",
+      "gold": "Atmospheric distillation, fluid catalytic cracking (FCC), alkylation, and hydrot"
+    },
+    {
+      "id": "6b7dfb22_S",
+      "category": "single-session-preference",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "Try new sources of inspiration such as art communities, online tutorials, or social media content th",
+      "candidate": "Draw inspiration from social media and art communities, engaging with content that excites you, Keep",
+      "gold": "The user would prefer responses that build upon their existing sources of inspir"
+    },
+    {
+      "id": "7024f17c_S",
+      "category": "multi-session",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "",
+      "candidate": "Jogging: 0.5 hours (30-minute jog on Saturday 20 May 2023, outside last week); Yoga: unavailable. Yo",
+      "gold": "0.5 hours"
+    },
+    {
+      "id": "75f70248_S",
+      "category": "single-session-preference",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "Not mentioned in the conversation",
+      "candidate": "Possibly—living-room dust, pet dander, and poor air filtration could contribute; consider HEPA vacuu",
+      "gold": "The user would prefer responses that consider the potential impact of their cat,"
+    },
+    {
+      "id": "88432d0a_S",
+      "category": "multi-session",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "3 events",
+      "candidate": "4 events",
+      "gold": "4"
+    },
+    {
+      "id": "a11281a2_S",
+      "category": "multi-session",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "Not mentioned in the conversation",
+      "candidate": "Approximately 100 followers",
+      "gold": "100"
+    },
+    {
+      "id": "b46e15ed_S",
+      "category": "temporal-reasoning",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "",
+      "candidate": "2 months",
+      "gold": "2"
+    },
+    {
+      "id": "bcbe585f_S",
+      "category": "temporal-reasoning",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "30 days ago",
+      "candidate": "4 weeks and 2 days ago",
+      "gold": "4"
+    },
+    {
+      "id": "gpt4_1916e0ea_S",
+      "category": "temporal-reasoning",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "Not mentioned in the conversation",
+      "candidate": "54 days",
+      "gold": "54 days. 55 days (including the last day) is also acceptable."
+    },
+    {
+      "id": "gpt4_59c863d7_S",
+      "category": "multi-session",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "1 model kit",
+      "candidate": "5 model kit",
+      "gold": "I have worked on or bought five model kits. The scales of the models are: Revell"
+    },
+    {
+      "id": "gpt4_88806d6e_S",
+      "category": "temporal-reasoning",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "",
+      "candidate": "Tom",
+      "gold": "Tom"
+    },
+    {
+      "id": "gpt4_9a159967_S",
+      "category": "temporal-reasoning",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "No single airline; United Airlines, Southwest Airlines, and American Airlines each had one trip even",
+      "candidate": "United Airlines",
+      "gold": "United Airlines"
+    },
+    {
+      "id": "gpt4_a1b77f9c_S",
+      "category": "temporal-reasoning",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "2 weeks. Duration for listening to 'Sapiens: A Brief History of Humankind' is not supported: only a ",
+      "candidate": "8 weeks",
+      "gold": "2 weeks for 'The Nightingale', 4 weeks for 'Sapiens: A Brief History of Humankin"
+    }
+  ],
+  "rel_to_cand_losses": [
+    {
+      "id": "0edc2aef_S",
+      "category": "single-session-preference",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "No specific Miami hotel can be named; look for a hotel with great city views and unique features suc",
+      "candidate": "Not mentioned in the conversation",
+      "gold": "The user would prefer suggestions of hotels in Miami that offer great views, pos"
+    },
+    {
+      "id": "71017277_S",
+      "category": "temporal-reasoning",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "my aunt",
+      "candidate": "Not mentioned in the conversation",
+      "gold": "my aunt"
+    },
+    {
+      "id": "7405e8b1_S",
+      "category": "multi-session",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "Yes, 40% on the HelloFresh first order versus 20% off the UberEats order. UberEats discount is not c",
+      "candidate": "Yes for the stated discounts (40% HelloFresh vs 20% UberEats), but the UberEats order is not confirm",
+      "gold": "Yes."
+    },
+    {
+      "id": "8e91e7d9_S",
+      "category": "multi-session",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "4",
+      "candidate": "Not mentioned in the conversation",
+      "gold": "4"
+    },
+    {
+      "id": "9aaed6a3_S",
+      "category": "multi-session",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "$0.75",
+      "candidate": "Not mentioned in the conversation",
+      "gold": "$0.75"
+    },
+    {
+      "id": "a89d7624_S",
+      "category": "single-session-preference",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "Explore Denver's music scene: check out venues like The hi-dive (punk/indie/alternative) and The Mar",
+      "candidate": "Check out Denver's music scene: venues like The hi-dive (punk/indie/alternative) and The Marquis The",
+      "gold": "The user would prefer responses that take into account their previous experience"
+    },
+    {
+      "id": "gpt4_2312f94c_S",
+      "category": "temporal-reasoning",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "Samsung Galaxy S22",
+      "candidate": "Dell XPS 13 pre-order",
+      "gold": "Samsung Galaxy S22"
+    },
+    {
+      "id": "gpt4_372c3eed_abs_S",
+      "category": "multi-session",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "4 years (high school) + 4 years (bachelor's) = 8 years supported; Master's duration unavailable. Dur",
+      "candidate": "4 years (high school) + 4 years (bachelor's) = 8 years supported; Master's portion unavailable. Mast",
+      "gold": "The information provided is not enough. You mentioned 4 years in high school (20"
+    },
+    {
+      "id": "gpt4_d6585ce8_S",
+      "category": "temporal-reasoning",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "Billie Eilish concert at the Wells Fargo Center in Philly (2023-03-18), Free outdoor concert series ",
+      "candidate": "Billie Eilish concert at the Wells Fargo Center in Philly (2023-03-18), Free outdoor concert series ",
+      "gold": "The order of the concerts I attended is: 1. Billie Eilish concert at the Wells F"
+    },
+    {
+      "id": "gpt4_e061b84g_S",
+      "category": "temporal-reasoning",
+      "packet_changed": false,
+      "same_a1_prompt": true,
+      "released": "the company's annual charity soccer tournament",
+      "candidate": "Not mentioned in the conversation",
+      "gold": "The company's annual charity soccer tournament."
+    }
+  ],
+  "ledger": {
+    "total_rmb": 14.2502,
+    "by_stage": {
+      "DeepSeek_probe": {
+        "cost_rmb": 0.0001,
+        "state_settled": 1,
+        "prompt_tokens": 12,
+        "completion_tokens": 6,
+        "median_seconds": 1.175
+      },
+      "candidate": {
+        "cost_rmb": 6.7955,
+        "state_settled": 544,
+        "prompt_tokens": 2944662,
+        "completion_tokens": 113271,
+        "median_seconds": 1.671
+      },
+      "glm5_judge": {
+        "cost_rmb": 0.6895,
+        "state_settled": 140,
+        "prompt_tokens": 64838,
+        "completion_tokens": 1029,
+        "median_seconds": 0.958
+      },
+      "released": {
+        "cost_rmb": 6.7651,
+        "state_settled": 541,
+        "prompt_tokens": 2931495,
+        "completion_tokens": 112764,
+        "median_seconds": 1.575
+      }
+    }
+  }
+}

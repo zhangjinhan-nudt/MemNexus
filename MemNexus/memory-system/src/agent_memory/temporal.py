@@ -775,13 +775,18 @@ def calendar_difference(start: date, end: date, unit: str) -> str:
 
 
 def calendar_difference_parts(start: date, end: date, unit: str) -> str:
-    """Exact anniversary-based months/years plus the remaining calendar days.
+    """Exact calendar weeks/months/years plus the remaining calendar days.
 
     A month anniversary uses the last valid day when the starting day does not
-    exist in that month. This never rounds 68 days to an asserted whole 2 months.
+    exist in that month. This never rounds an inexact day span to a whole unit.
     """
-    if end < start or unit not in {"months", "years"}:
-        raise ValueError("Calendar parts require ordered dates and months/years")
+    if end < start or unit not in {"weeks", "months", "years"}:
+        raise ValueError("Calendar parts require ordered dates and weeks/months/years")
+    if unit == "weeks":
+        weeks, days = divmod((end - start).days, 7)
+        pairs = [(weeks, "week"), (days, "day")]
+        return " and ".join(f"{number} {label}{'' if number == 1 else 's'}"
+                            for i, (number, label) in enumerate(pairs) if i == 0 or number)
     months = (end.year - start.year) * 12 + end.month - start.month
 
     def anniversary(count: int) -> date:

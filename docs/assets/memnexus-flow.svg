@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 232" width="1040" height="232" role="img" aria-labelledby="title desc">
+  <title id="title">MemNexus · 从对话到回答</title>
+  <desc id="desc">模型解释对话，长期卡关联短期原话。检索和语义分配形成证据包，模型生成答案，程序核验有来源的计算。</desc>
+  <defs>
+    <linearGradient id="paper" x2="1" y2=".3"><stop stop-color="#101e35"/><stop offset="1" stop-color="#182f42"/></linearGradient>
+    <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".85" fill="#9ac6df" opacity=".16"/></pattern>
+    <marker id="tip" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L6 3 0 6Z" fill="#98b5cb"/></marker>
+  </defs>
+  <rect width="1040" height="232" rx="18" fill="url(#paper)"/><rect width="1040" height="232" rx="18" fill="url(#grid)"/>
+  <g font-family="Arial,Microsoft YaHei,PingFang SC,sans-serif">
+    <g font-size="13" font-weight="bold" letter-spacing="2.1">
+      <text x="38" y="39" fill="#87d9cd">01 / INTERPRET</text><text x="278" y="39" fill="#a1cafd">02 / STORE</text>
+      <text x="545" y="39" fill="#a1cafd">03 / RETRIEVE</text><text x="817" y="39" fill="#f7b58c">04 / ANSWER</text>
+    </g>
+    <g fill="#1c3549" stroke="#46657a">
+      <rect x="32" y="62" width="186" height="133" rx="13" stroke="#49877f"/>
+      <rect x="271" y="62" width="213" height="54" rx="11"/><rect x="271" y="141" width="213" height="54" rx="11"/>
+      <rect x="538" y="62" width="218" height="133" rx="13"/>
+      <rect x="810" y="62" width="198" height="133" rx="13" stroke="#af8065"/>
+    </g>
+    <g stroke="#98b5cb" fill="none" stroke-width="2" marker-end="url(#tip)">
+      <path d="M218 128H244V89H267"/><path d="M244 128V168H267"/><path d="M484 89H511V128H534"/>
+      <path d="M484 168H511V128H534"/><path d="M756 128H806"/>
+    </g>
+    <path d="M377 116V141" stroke="#9cbddd" stroke-width="2" stroke-dasharray="4 3"/>
+    <g text-anchor="middle" font-weight="bold" fill="#f4f8ff" font-size="20">
+      <text x="125" y="118">对话理解</text><text x="377" y="96">长期 · 事实卡</text><text x="377" y="175">短期 · 原始对话</text>
+      <text x="647" y="118">检索与证据分配</text><text x="909" y="118">回答与计算</text>
+    </g>
+    <g text-anchor="middle" fill="#c5d8e5" font-size="15">
+      <text x="125" y="152">人物、时间与条件</text><text x="647" y="152">同一预算内选择原话</text><text x="909" y="152">依照引用核验操作数</text>
+    </g>
+  </g>
+</svg>

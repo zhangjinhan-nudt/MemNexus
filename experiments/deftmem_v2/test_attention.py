@@ -37,7 +37,7 @@ def test_one_query_vector_with_calendar_and_native_control():
                                 entities=["Lee"], event_time=t.occurred_at, state_key=None,
                                 session_id="s", created_at=t.occurred_at, supersedes_id=None)
         query = "What did Lee do last Friday?"
-        kw = dict(as_of="2023-07-23", context_cap=250)
+        kw = dict(as_of="2023-07-23", context_cap=250, supplement=False)
         base = db.retrieve(query, semantic_attention=False, **kw)
         enc.calls = 0
         focused = db.retrieve(query, **kw)

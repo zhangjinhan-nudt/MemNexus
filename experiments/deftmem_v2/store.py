@@ -21,6 +21,7 @@ from .models import MemoryItem, QuoteAnchor, RetrievedMemory, Turn, format_memor
 
 EMBED_MODEL = "Qwen/Qwen3-Embedding-0.6B"
 EMBED_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+SUPPLEMENT_TOKENS = 160
 EMBED_URL = "http://127.0.0.1:8099/v1/embeddings"
 STOPWORDS = {
     "the", "a", "an", "is", "are", "was", "were", "be", "been", "being", "to", "of", "in",
@@ -568,14 +569,8 @@ class DeftMemStore:
                         )
                     self.conn.commit()
 
-    def _bm25_turn_snippets(
-        self,
-        query: str,
-        *,
-        exclude_refs: set[str],
-        limit: int = 4,
-    ) -> list[RetrievedMemory]:
-        """Deterministic zero-LLM STM fallback: surface top raw turn snippets for fine-grained unpromoted details."""
+    def _rank_turns(self, query: str, *, exclude_refs: set[str], limit: int) -> list[tuple[float, Turn]]:
+        """BM25 over full turns in stable insertion order, before any excerpting."""
         turns = self.get_all_turns()
         if not turns:
             return []
@@ -607,10 +602,19 @@ class DeftMemStore:
             if sc > 0:
                 scored.append((sc, t))
         scored.sort(key=lambda x: x[0], reverse=True)
+        return scored[:limit]
 
+    def _bm25_turn_snippets(
+        self,
+        query: str,
+        *,
+        exclude_refs: set[str],
+        limit: int = 4,
+    ) -> list[RetrievedMemory]:
+        """Deterministic zero-LLM STM fallback: surface top raw turn snippets for fine-grained unpromoted details."""
         out: list[RetrievedMemory] = []
-        q_set = set(q_toks)
-        for sc, t in scored[:limit]:
+        q_set = set(tokenize(query))
+        for sc, t in self._rank_turns(query, exclude_refs=exclude_refs, limit=limit):
             # Extract most relevant 360-char snippet from raw turn text
             sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", t.text.strip()) if s.strip()]
             if sents:
@@ -642,12 +646,66 @@ class DeftMemStore:
             out.append(RetrievedMemory(item=pseudo, score=sc))
         return out
 
+    def _supplement(self, query, cards, vector, *, context_cap=None):
+        """Q appends at most one literal source unit. No old evidence or stored state changes."""
+        from .handoff_spans import structurally_bounded_units
+
+        if not cards or self.embedder is None or vector is None:
+            return cards
+        old_size = context_tokens(format_memories_for_reader(cards))
+        limit = old_size + SUPPLEMENT_TOKENS
+        if context_cap is not None:
+            limit = min(limit, context_cap)
+        if limit <= old_size:
+            return cards
+
+        shown = {}
+        for card in cards:
+            for i, item in enumerate([card.item, *card.prior_versions]):
+                for anchor in item.quotes[:1 if i else 2]:
+                    shown.setdefault(anchor.turn_ref, []).append(" ".join(anchor.quote.split()))
+
+        spans = []
+        for _, turn in self._rank_turns(query, exclude_refs=set(), limit=6):
+            for lo, hi, _, _ in structurally_bounded_units(turn.text, supplement=True):
+                text = turn.text[lo:hi]
+                folded = " ".join(text.split())
+                if folded and not any(folded in q for q in shown.get(turn.ref, ())):
+                    spans.append((turn, lo, hi, text))
+
+        # Score identical text once, retaining *all* source identities for stable tie breaking.
+        unique = list(dict.fromkeys(text for _, _, _, text in spans))
+        scores = {}
+        for start in range(0, len(unique), 32):
+            batch = unique[start:start + 32]
+            vectors = self.embedder.embed(batch, is_query=False)
+            for text, emb in zip(batch, vectors, strict=True):
+                score = float(np.dot(vector, emb))
+                if not math.isfinite(score):
+                    raise ValueError("Non-finite short-term similarity")
+                scores[text] = score
+
+        display = "M" + str(max(int(c.display_id[1:]) for c in cards) + 1)
+        for turn, lo, hi, text in sorted(spans, key=lambda span: -scores[span[3]]):
+            anchor = QuoteAnchor(turn.ref, turn.speaker, turn.role, turn.occurred_at, text)
+            item = MemoryItem(f"supplement_{turn.ref}_{lo}_{hi}", "episode", "Original dialogue",
+                              turn_refs=[turn.ref], quotes=[anchor], session_id=turn.session_id,
+                              created_at=turn.occurred_at)
+            extra = RetrievedMemory(item, 0., display, source_span=(lo, hi))
+            # Cheap skip for oversize lists, retaining the trial's five-token boundary margin.
+            if context_tokens(format_memories_for_reader([extra])) > SUPPLEMENT_TOKENS + 5:
+                continue
+            candidate = [*cards, extra]
+            if context_tokens(format_memories_for_reader(candidate)) <= limit:
+                return candidate
+        return cards
+
     def retrieve(
         self, query: str, *, top_k: int = 24, enable_versioning: bool = True,
         enable_ltm: bool = True, enable_stm_fallback: bool = True, stm_k: int = 3,
         as_of: str | None = None, context_cap: int | None = None,
         enable_quotes: bool = True, use_local_context: bool = True,
-        semantic_attention: bool = True,
+        semantic_attention: bool = True, supplement: bool = True,
     ) -> list[RetrievedMemory]:
         """Return exactly the numbered evidence used by the reader under this budget."""
         full = use_local_context and enable_ltm and enable_quotes and enable_stm_fallback and stm_k > 0
@@ -683,16 +741,17 @@ class DeftMemStore:
             prefix = list(order)
             while prefix and context_tokens(format_memories_for_reader(prefix)) > limit:
                 prefix.pop()
-            if not prefix:
-                return delivered
-            chosen = localize_quotes(self, query, prefix, context_cap=limit)
-            # Preserve source order before computing backward quote pointers.
-            chosen = sorted(chosen, key=lambda c: int(c.display_id[1:]))
-            if not options:
-                chosen = compact_evidence(chosen, order, limit)
-            if not chosen or context_tokens(format_memories_for_reader(chosen)) > limit:
-                return delivered
-            return chosen
+            if prefix:
+                chosen = localize_quotes(self, query, prefix, context_cap=limit)
+                # Preserve source order before computing backward quote pointers.
+                chosen = sorted(chosen, key=lambda c: int(c.display_id[1:]))
+                if not options:
+                    chosen = compact_evidence(chosen, order, limit)
+                if chosen and context_tokens(format_memories_for_reader(chosen)) <= limit:
+                    delivered = chosen
+            if supplement:
+                return self._supplement(query, delivered, vector, context_cap=context_cap)
+            return delivered
         if context_cap is not None:
             while cards and context_tokens(format_memories_for_reader(cards, enable_quotes=enable_quotes)) > context_cap:
                 cards.pop()

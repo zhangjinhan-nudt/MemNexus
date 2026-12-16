@@ -445,6 +445,7 @@ class DeftMemReader:
         request_lookup: bool = False,
         use_local_context: bool = True,
         context_cap: int | None = None,
+        supplement: bool = True,
     ) -> AnswerResult:
         retrieved = self.store.retrieve(
             question,
@@ -457,6 +458,7 @@ class DeftMemReader:
             enable_quotes=enable_quotes,
             use_local_context=use_local_context,
             context_cap=context_cap,
+            supplement=supplement,
         )
         if not retrieved:
             return AnswerResult(

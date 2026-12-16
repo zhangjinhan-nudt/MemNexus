@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="425" viewBox="0 0 1200 425" role="img" aria-labelledby="title desc">
+<title id="title">Quality and total QA tokens per question</title>
+<desc id="desc">Paired development results. LoCoMo includes 1,540 non-adversarial questions. LongMemEval-S includes 381 matched DeepSeek and 483 matched Qwen answers. See memnexus-results.csv for all eight points.</desc>
+<rect width="1200" height="425" rx="20" fill="#f6f9fb"/>
+<path d="M600 78V360" stroke="#d8e1e7"/>
+<g font-family="Segoe UI, Helvetica Neue, Arial, sans-serif">
+<circle cx="434" cy="37" r="9" fill="#176b66" stroke="#fff" stroke-width="2"/>
+<text x="452" y="44" font-size="21" text-anchor="start" fill="#176b66" font-weight="600">SimpleMem</text>
+<path d="M0 -12L11 0L0 12L-11 0Z" transform="translate(629 37)" fill="#ad441f" stroke="#fff" stroke-width="2"/>
+<text x="651" y="44" font-size="21" text-anchor="start" fill="#ad441f" font-weight="600">MemNexus Q</text>
+  <g transform="translate(8 0)">
+    <text x="28" y="99" font-size="25" text-anchor="start" fill="#112f42" font-weight="700">LoCoMo</text>
+    <text x="538" y="99" font-size="20" text-anchor="end" fill="#43586b" font-weight="600">Macro F1</text>
+    <path d="M65 310.8H537" stroke="#cfdae1" stroke-dasharray="5 5"/>
+    <text x="49" y="316.8" font-size="18" text-anchor="end" fill="#526b7a" font-weight="400">46</text>
+    <path d="M65 270.4H537" stroke="#cfdae1" stroke-dasharray="5 5"/>
+    <text x="49" y="276.4" font-size="18" text-anchor="end" fill="#526b7a" font-weight="400">48</text>
+    <path d="M65 230.0H537" stroke="#cfdae1" stroke-dasharray="5 5"/>
+    <text x="49" y="236" font-size="18" text-anchor="end" fill="#526b7a" font-weight="400">50</text>
+    <path d="M65 189.6H537" stroke="#cfdae1" stroke-dasharray="5 5"/>
+    <text x="49" y="195.6" font-size="18" text-anchor="end" fill="#526b7a" font-weight="400">52</text>
+    <path d="M65 149.2H537" stroke="#cfdae1" stroke-dasharray="5 5"/>
+    <text x="49" y="155.2" font-size="18" text-anchor="end" fill="#526b7a" font-weight="400">54</text>
+    <path d="M103.3 129V335" stroke="#d4dfe4" stroke-dasharray="4 5"/>
+    <text x="103.3" y="362" font-size="18" text-anchor="middle" fill="#526b7a" font-weight="400">2.5k</text>
+    <path d="M206.6 129V335" stroke="#d4dfe4" stroke-dasharray="4 5"/>
+    <text x="206.6" y="362" font-size="18" text-anchor="middle" fill="#526b7a" font-weight="400">4k</text>
+    <path d="M295.6 129V335" stroke="#d4dfe4" stroke-dasharray="4 5"/>
+    <text x="295.6" y="362" font-size="18" text-anchor="middle" fill="#526b7a" font-weight="400">6k</text>
+    <path d="M407.9 129V335" stroke="#d4dfe4" stroke-dasharray="4 5"/>
+    <text x="407.9" y="362" font-size="18" text-anchor="middle" fill="#526b7a" font-weight="400">10k</text>
+    <path d="M511.1 129V335" stroke="#d4dfe4" stroke-dasharray="4 5"/>
+    <text x="511.1" y="362" font-size="18" text-anchor="middle" fill="#526b7a" font-weight="400">16k</text>
+    <path d="M65 125V335H537" fill="none" stroke="#8397a1" stroke-width="1.4"/>
+    <path d="M0 -12L11 0L0 12L-11 0Z" transform="translate(117 162.1)" fill="#ad441f" stroke="#fff" stroke-width="2"/>
+    <text x="136" y="168.1" font-size="19" text-anchor="start" fill="#ad441f" font-weight="600">DeepSeek  53.36</text>
+    <circle cx="423.2" cy="311.3" r="9" fill="#176b66" stroke="#fff" stroke-width="2"/>
+    <text x="406.2" y="317.3" font-size="19" text-anchor="end" fill="#176b66" font-weight="600">DeepSeek  45.97</text>
+    <path d="M0 -12L11 0L0 12L-11 0Z" transform="translate(147.9 193.6)" fill="#ad441f" stroke="#fff" stroke-width="2"/>
+    <text x="166.9" y="199.6" font-size="19" text-anchor="start" fill="#ad441f" font-weight="600">Qwen  51.80</text>
+    <circle cx="447.8" cy="270" r="9" fill="#176b66" stroke="#fff" stroke-width="2"/>
+    <text x="430.8" y="276" font-size="19" text-anchor="end" fill="#176b66" font-weight="600">Qwen  48.02</text>
+    </g>
+  <g transform="translate(603 0)">
+    <text x="28" y="99" font-size="25" text-anchor="start" fill="#112f42" font-weight="700">LongMemEval-S</text>
+    <text x="538" y="99" font-size="20" text-anchor="end" fill="#43586b" font-weight="600">Accuracy (%)</text>
+    <path d="M65 307.5H537" stroke="#cfdae1" stroke-dasharray="5 5"/>
+    <text x="49" y="313.5" font-size="18" text-anchor="end" fill="#526b7a" font-weight="400">80</text>
+    <path d="M65 252.6H537" stroke="#cfdae1" stroke-dasharray="5 5"/>
+    <text x="49" y="258.6" font-size="18" text-anchor="end" fill="#526b7a" font-weight="400">82</text>
+    <path d="M65 197.7H537" stroke="#cfdae1" stroke-dasharray="5 5"/>
+    <text x="49" y="203.7" font-size="18" text-anchor="end" fill="#526b7a" font-weight="400">84</text>
+    <path d="M65 142.7H537" stroke="#cfdae1" stroke-dasharray="5 5"/>
+    <text x="49" y="148.7" font-size="18" text-anchor="end" fill="#526b7a" font-weight="400">86</text>
+    <path d="M103.3 129V335" stroke="#d4dfe4" stroke-dasharray="4 5"/>
+    <text x="103.3" y="362" font-size="18" text-anchor="middle" fill="#526b7a" font-weight="400">2.5k</text>
+    <path d="M206.6 129V335" stroke="#d4dfe4" stroke-dasharray="4 5"/>
+    <text x="206.6" y="362" font-size="18" text-anchor="middle" fill="#526b7a" font-weight="400">4k</text>
+    <path d="M295.6 129V335" stroke="#d4dfe4" stroke-dasharray="4 5"/>
+    <text x="295.6" y="362" font-size="18" text-anchor="middle" fill="#526b7a" font-weight="400">6k</text>
+    <path d="M407.9 129V335" stroke="#d4dfe4" stroke-dasharray="4 5"/>
+    <text x="407.9" y="362" font-size="18" text-anchor="middle" fill="#526b7a" font-weight="400">10k</text>
+    <path d="M511.1 129V335" stroke="#d4dfe4" stroke-dasharray="4 5"/>
+    <text x="511.1" y="362" font-size="18" text-anchor="middle" fill="#526b7a" font-weight="400">16k</text>
+    <path d="M65 125V335H537" fill="none" stroke="#8397a1" stroke-width="1.4"/>
+    <path d="M0 -12L11 0L0 12L-11 0Z" transform="translate(163 165.5)" fill="#ad441f" stroke="#fff" stroke-width="2"/>
+    <text x="182" y="171.5" font-size="19" text-anchor="start" fill="#ad441f" font-weight="600">DeepSeek  85.17</text>
+    <circle cx="460.5" cy="183.5" r="9" fill="#176b66" stroke="#fff" stroke-width="2"/>
+    <text x="443.5" y="189.5" font-size="19" text-anchor="end" fill="#176b66" font-weight="600">DeepSeek  84.51</text>
+    <path d="M0 -12L11 0L0 12L-11 0Z" transform="translate(190.4 250.1)" fill="#ad441f" stroke="#fff" stroke-width="2"/>
+    <text x="209.4" y="256.1" font-size="19" text-anchor="start" fill="#ad441f" font-weight="600">Qwen  82.09</text>
+    <circle cx="481.4" cy="304.1" r="9" fill="#176b66" stroke="#fff" stroke-width="2"/>
+    <text x="464.4" y="310.1" font-size="19" text-anchor="end" fill="#176b66" font-weight="600">Qwen  80.12</text>
+    </g>
+<text x="600" y="404" font-size="20" text-anchor="middle" fill="#334e61" font-weight="600">Mean QA tokens per question  ·  log scale</text>
+</g>
+</svg>

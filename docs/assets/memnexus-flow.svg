@@ -1,34 +1,53 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 232" width="1040" height="232" role="img" aria-labelledby="title desc">
-  <title id="title">MemNexus · 从对话到回答</title>
-  <desc id="desc">模型解释对话，长期卡关联短期原话。检索和语义分配形成证据包，模型生成答案，程序核验有来源的计算。</desc>
-  <defs>
-    <linearGradient id="paper" x2="1" y2=".3"><stop stop-color="#101e35"/><stop offset="1" stop-color="#182f42"/></linearGradient>
-    <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".85" fill="#9ac6df" opacity=".16"/></pattern>
-    <marker id="tip" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L6 3 0 6Z" fill="#98b5cb"/></marker>
-  </defs>
-  <rect width="1040" height="232" rx="18" fill="url(#paper)"/><rect width="1040" height="232" rx="18" fill="url(#grid)"/>
-  <g font-family="Arial,Microsoft YaHei,PingFang SC,sans-serif">
-    <g font-size="13" font-weight="bold" letter-spacing="2.1">
-      <text x="38" y="39" fill="#87d9cd">01 / INTERPRET</text><text x="278" y="39" fill="#a1cafd">02 / STORE</text>
-      <text x="545" y="39" fill="#a1cafd">03 / RETRIEVE</text><text x="817" y="39" fill="#f7b58c">04 / ANSWER</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="386" viewBox="0 0 1200 386" role="img" aria-labelledby="title desc">
+  <title id="title">From a conversation to a grounded answer</title>
+  <desc id="desc">The writer interprets a turn. The store links long-term cards to short-term turns and keeps raw turns searchable. Hybrid retrieval selects evidence, optionally adds a complete quote, and passes it to one reader. The program checks supported operations.</desc>
+  <rect width="1200" height="386" rx="20" fill="#f3f7fa"/>
+  <g font-family="Segoe UI, Helvetica Neue, Arial, sans-serif">
+    <g fill="#4f6476" font-weight="700" font-size="16" letter-spacing="1.7">
+      <text x="33" y="48">01   WRITE</text><text x="300" y="48">02   STORE</text>
+      <text x="630" y="48">03   RETRIEVE</text><text x="940" y="48">04   ANSWER</text>
     </g>
-    <g fill="#1c3549" stroke="#46657a">
-      <rect x="32" y="62" width="186" height="133" rx="13" stroke="#49877f"/>
-      <rect x="271" y="62" width="213" height="54" rx="11"/><rect x="271" y="141" width="213" height="54" rx="11"/>
-      <rect x="538" y="62" width="218" height="133" rx="13"/>
-      <rect x="810" y="62" width="198" height="133" rx="13" stroke="#af8065"/>
+    <g stroke="#78919f" stroke-width="2.4" fill="none" stroke-linejoin="round">
+      <path d="M146 159V202M259 118H280V288H302M565 118H594V183H631M565 288H594V213H631M886 129H940M1053 182V230"/>
+      <path d="M434 181V228" stroke-dasharray="5 5"/>
     </g>
-    <g stroke="#98b5cb" fill="none" stroke-width="2" marker-end="url(#tip)">
-      <path d="M218 128H244V89H267"/><path d="M244 128V168H267"/><path d="M484 89H511V128H534"/>
-      <path d="M484 168H511V128H534"/><path d="M756 128H806"/>
+    <g fill="#78919f">
+      <path d="M140 195h12l-6 10Z M292 282v12l10-6Z"/>
+      <path d="M622 177v12l10-6Z M622 207v12l10-6Z M930 123v12l10-6Z"/>
+      <path d="M1047 220h12l-6 10Z M428 218h12l-6 10Z"/>
     </g>
-    <path d="M377 116V141" stroke="#9cbddd" stroke-width="2" stroke-dasharray="4 3"/>
-    <g text-anchor="middle" font-weight="bold" fill="#f4f8ff" font-size="20">
-      <text x="125" y="118">对话理解</text><text x="377" y="96">长期 · 事实卡</text><text x="377" y="175">短期 · 原始对话</text>
-      <text x="647" y="118">检索与证据分配</text><text x="909" y="118">回答与计算</text>
+    <rect x="32" y="76" width="227" height="83" rx="13" fill="#fff" stroke="#c1d0d9"/>
+    <rect x="32" y="205" width="227" height="132" rx="13" fill="#113547"/>
+    <path d="M259 271H269V145H302" fill="none" stroke="#f3f7fa" stroke-width="7"/><path d="M259 271H269V145H302" stroke="#1d8279" fill="none" stroke-width="2.6"/>
+    <path d="M292 139v12l10-6Z" fill="#1d8279"/>
+    <rect x="302" y="76" width="263" height="105" rx="13" fill="#dbf3ec" stroke="#76bcae"/>
+    <rect x="302" y="228" width="263" height="109" rx="13" fill="#fff" stroke="#bcced6"/>
+    <rect x="630" y="76" width="256" height="261" rx="13" fill="#fff" stroke="#bcced6"/>
+    <rect x="647" y="214" width="222" height="105" rx="11" fill="#fff0df"/>
+    <rect x="940" y="76" width="228" height="106" rx="13" fill="#113547"/>
+    <rect x="940" y="230" width="228" height="107" rx="13" fill="#dbf3ec" stroke="#76bcae"/>
+    <g font-weight="700" font-size="22" fill="#103447">
+      <text x="54" y="111">Conversation</text>
+      <text x="54" y="244" fill="#8fe7d6">LLM writer</text>
+      <text x="323" y="113">Long-term cards</text>
+      <text x="323" y="265">Short-term turns</text>
+      <text x="651" y="113">Hybrid retrieval</text>
+      <text x="662" y="245" font-size="20" fill="#a14c24">Extra quote</text>
+      <text x="960" y="113" fill="#8fe7d6">LLM reader</text>
+      <text x="960" y="267">Verify &amp; execute</text>
     </g>
-    <g text-anchor="middle" fill="#c5d8e5" font-size="15">
-      <text x="125" y="152">人物、时间与条件</text><text x="647" y="152">同一预算内选择原话</text><text x="909" y="152">依照引用核验操作数</text>
+    <g font-size="18.5" fill="#3e586a">
+      <text x="54" y="139">Speaker, role, time</text>
+      <g fill="#f3fcff">
+        <text x="54" y="278">Interpret events</text><text x="54" y="304">and conditions</text>
+        <text x="960" y="141">Draft the answer</text><text x="960" y="164">and cite evidence</text>
+      </g>
+      <text x="323" y="142">Events, scope and</text><text x="323" y="165">source references</text>
+      <text x="449" y="210" font-size="16" fill="#446074">Source link</text>
+      <text x="323" y="294">Original wording</text><text x="323" y="318">and attribution</text>
+      <text x="651" y="143">Rank candidates</text><text x="651" y="169">and allocate space</text><text x="651" y="195">using the query</text>
+      <g fill="#84431d"><text x="662" y="272">Up to one sentence</text><text x="662" y="297">or a full list item</text></g>
+      <text x="960" y="296">Supported sum</text><text x="960" y="320">or date difference</text>
     </g>
   </g>
 </svg>

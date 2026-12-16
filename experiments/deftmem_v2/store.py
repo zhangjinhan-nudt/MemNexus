@@ -665,16 +665,25 @@ class DeftMemStore:
                 for anchor in item.quotes[:1 if i else 2]:
                     shown.setdefault(anchor.turn_ref, []).append(" ".join(anchor.quote.split()))
 
-        spans = []
+        display = "M" + str(max(int(c.display_id[1:]) for c in cards) + 1)
+        choices = []
         for _, turn in self._rank_turns(query, exclude_refs=set(), limit=6):
             for lo, hi, _, _ in structurally_bounded_units(turn.text, supplement=True):
                 text = turn.text[lo:hi]
                 folded = " ".join(text.split())
-                if folded and not any(folded in q for q in shown.get(turn.ref, ())):
-                    spans.append((turn, lo, hi, text))
+                if not folded or any(folded in q for q in shown.get(turn.ref, ())):
+                    continue
+                anchor = QuoteAnchor(turn.ref, turn.speaker, turn.role, turn.occurred_at, text)
+                item = MemoryItem(f"supplement_{turn.ref}_{lo}_{hi}", "episode", "Original dialogue",
+                                  turn_refs=[turn.ref], quotes=[anchor], session_id=turn.session_id,
+                                  created_at=turn.occurred_at)
+                extra = RetrievedMemory(item, 0., display, source_span=(lo, hi))
+                # Apply the trial's standalone size check before embedding potentially long list items.
+                if context_tokens(format_memories_for_reader([extra])) <= SUPPLEMENT_TOKENS + 5:
+                    choices.append((text, extra))
 
-        # Score identical text once, retaining *all* source identities for stable tie breaking.
-        unique = list(dict.fromkeys(text for _, _, _, text in spans))
+        # Score identical text once, retaining all source identities for stable tie breaking.
+        unique = list(dict.fromkeys(text for text, _ in choices))
         scores = {}
         for start in range(0, len(unique), 32):
             batch = unique[start:start + 32]
@@ -685,16 +694,7 @@ class DeftMemStore:
                     raise ValueError("Non-finite short-term similarity")
                 scores[text] = score
 
-        display = "M" + str(max(int(c.display_id[1:]) for c in cards) + 1)
-        for turn, lo, hi, text in sorted(spans, key=lambda span: -scores[span[3]]):
-            anchor = QuoteAnchor(turn.ref, turn.speaker, turn.role, turn.occurred_at, text)
-            item = MemoryItem(f"supplement_{turn.ref}_{lo}_{hi}", "episode", "Original dialogue",
-                              turn_refs=[turn.ref], quotes=[anchor], session_id=turn.session_id,
-                              created_at=turn.occurred_at)
-            extra = RetrievedMemory(item, 0., display, source_span=(lo, hi))
-            # Cheap skip for oversize lists, retaining the trial's five-token boundary margin.
-            if context_tokens(format_memories_for_reader([extra])) > SUPPLEMENT_TOKENS + 5:
-                continue
+        for _, extra in sorted(choices, key=lambda choice: -scores[choice[0]]):
             candidate = [*cards, extra]
             if context_tokens(format_memories_for_reader(candidate)) <= limit:
                 return candidate

@@ -69,11 +69,12 @@ def test_full_source_and_stable_order():
 
 
 def test_oversize_list_is_skipped_without_clipping():
-    a = source(1, "- " + "garden " * 230 + "\n- We toured a park.")
+    a = source(1, "- " + "garden " * 8192 + "\n- We toured a park.")
     with closing(DeftMemStore(":memory:", Encoder())) as db:
         db.add_turns([a])
         cards = [base(a, "garden")]
         q = db._supplement("garden", cards, np.array([1., 0.]))
+        assert db.embedder.docs == ["- We toured a park."]
         assert q[-1].item.quotes[0].quote == "- We toured a park."
         assert 0 < context_tokens(format_memories_for_reader(q)) - context_tokens(format_memories_for_reader(cards)) <= 160
 

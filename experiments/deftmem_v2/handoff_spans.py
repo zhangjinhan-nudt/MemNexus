@@ -429,15 +429,46 @@ def local_terms(text):
     return frozenset(words)
 
 
+_QUOTE_LINE = re.compile(r"(?m)^(?=[ \t]*\S)[^\r\n]+(?=\r?$)")
+_STOP = re.compile(r"""[.!?]+["')\]’”]*(?=\s|$)""")
+_INITIAL_OR_TITLE = re.compile(r"(?<![\w.])[A-Z][b-df-hj-np-tv-xz]{0,2}\.$")
+
+
+def _sentences(line):
+    """Yield literal offsets. Keep initials and short contracted titles with names."""
+    line = line.rstrip()
+    start = len(line) - len(line.lstrip())
+    for stop in _STOP.finditer(line):
+        end = stop.end()
+        nxt = end
+        while nxt < len(line) and line[nxt].isspace():
+            nxt += 1
+        if (nxt + 1 < len(line) and line[nxt].isupper() and not line[nxt + 1].isspace()
+                and stop[0] == "."
+                and _INITIAL_OR_TITLE.search(line, 0, end)):
+            continue
+        if start < end:
+            yield start, end
+        start = nxt
+    if start < len(line):
+        yield start, len(line)
+
+
 @lru_cache(maxsize=8192)
-def structurally_bounded_units(text):
+def structurally_bounded_units(text, *, supplement=False):
     """Return a scoring span and a display span, bounded by list items and narrative lines."""
     lines = []
-    for physical in _LINE.finditer(text):
+    # Keep B spans unchanged. Q needs standalone sentences, not their display neighbors.
+    for physical in (_QUOTE_LINE if supplement else _LINE).finditer(text):
         markers = list(_NUMBERED.finditer(text, physical.start(), physical.end()))
         if len(markers) < 2:
             lines.append(physical)
             continue
+        if supplement and all(m[2] == "." for m in markers):
+            intro = text[physical.start():markers[0].start()].rstrip()
+            if intro and not intro.endswith((":", ".", "!", "?")):
+                lines.append(physical)
+                continue
         nums = [int(m[1]) for m in markers]
         if len({m[2] for m in markers}) != 1 or any(
             b != a + 1 for a, b in zip(nums, nums[1:])
@@ -468,7 +499,8 @@ def structurally_bounded_units(text):
             while j < len(lines):
                 nxt = lines[j]
                 if (
-                    not nxt[0][0].isspace()
+                    (supplement and text[end:nxt.start()] not in ("\n", "\r\n"))
+                    or not nxt[0][0].isspace()
                     or BULLET.match(nxt[0].strip())
                     or nxt[0].rstrip().endswith(":")
                     or MARKDOWN_HEADER.match(nxt[0].strip())
@@ -480,6 +512,13 @@ def structurally_bounded_units(text):
             i = j
             continue
         # A physical line is an upper boundary in formatted scripts and source documents.
+        if supplement:
+            for a, b in _sentences(line[0]):
+                if b - a <= 380:
+                    start, end = line.start() + a, line.start() + b
+                    result.append((start, end, start, end))
+            i += 1
+            continue
         sentences = list(_SENTENCE.finditer(line[0]))
         for n, sentence in enumerate(sentences):
             start = line.start() + sentence.start()

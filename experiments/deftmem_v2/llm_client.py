@@ -176,16 +176,13 @@ class MeteredLLMClient:
             "max_tokens": max_tokens,
         }
         if disable_thinking:
-            body["thinking"] = {"type": "disabled"}
+            body["enable_thinking"] = False
 
         last_err: Exception | None = None
         for attempt in range(retries):
             t0 = time.perf_counter()
             try:
                 resp = self._client.post(self.endpoint, headers=headers, json=body)
-                if resp.status_code == 400 and "thinking" in body:
-                    body.pop("thinking", None)
-                    resp = self._client.post(self.endpoint, headers=headers, json=body)
                 resp.raise_for_status()
                 payload = resp.json()
                 latency_s = time.perf_counter() - t0

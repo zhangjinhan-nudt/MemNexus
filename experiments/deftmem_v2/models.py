@@ -109,6 +109,7 @@ class RetrievedMemory:
     display_id: str = ""
     prior_versions: list[MemoryItem] = field(default_factory=list)
     compact_quotes: bool = False
+    source_span: tuple[int, int] | None = None  # Exact half-open offsets for a standalone turn quote.
 
 
 @dataclass
@@ -136,6 +137,10 @@ def format_memories_for_reader(
     displayed = {}
     for rm in retrieved:
         m = rm.item
+        if enable_quotes and getattr(rm, "source_span", None) is not None:
+            q, = m.quotes
+            blocks.append(f'[{rm.display_id}] Quote ({q.occurred_at}, {q.speaker}/{q.role}): "{q.quote}"')
+            continue
         header = f"[{rm.display_id}] ({m.created_at or 'unknown-date'} | {m.kind}:{m.status.upper()}"
         if m.event_time:
             header += f" | event_time={m.event_time}"
